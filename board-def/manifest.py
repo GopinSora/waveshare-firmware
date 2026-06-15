@@ -21,6 +21,7 @@ freeze(SRC, (
     "power.py",
     "config.py",
     "splash.py",
+    "wallpaper.py",
     "settings.py",
     "recorder.py",
     "pcmon.py",

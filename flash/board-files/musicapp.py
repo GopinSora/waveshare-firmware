@@ -10,7 +10,7 @@ import os
 from machine import I2S, Pin
 import waveshare_lcd as wl
 import gfx
-from gfx import prect, pframe, text, text_width, touch_phys, PW, PH
+from gfx import prect, pframe, text, text_c, text_width, touch_phys, PW, PH
 from es8311 import ES8311
 import player  # reuse mount_sd() and parse_wav()
 import config
@@ -128,85 +128,84 @@ def _track_list_screen(lcd, inp, tracks):
         sleep_ms(40)
 
 
-def _draw_np_static(lcd, name, idx, total, kind, vol):
-    lcd.fill_screen(BLACK)
-    text(8, 6, "X", GREY, 2)
-    if len(name) > 40:
-        name = name[:39] + "~"
-    text(40, 8, name.upper(), WHITE, 2)
-    info = "%d/%d %s" % (idx + 1, total, kind)
-    text(PW - 10 - text_width(info, 1), 12, info, GREY, 1)
-    _draw_vol(vol)
+# ---------- now playing: big, well-separated touch targets ----------
+NP_VOL_Y, NP_VOL_H = 52, 42          # volume row
+NP_TR_Y, NP_TR_H = 104, 60           # transport row
+NP_VBTN_W = 120                      # vol -/+ button width
+NP_VM_X = 8
+NP_VP_X = PW - 8 - NP_VBTN_W         # 512
+NP_BAR_X = NP_VM_X + NP_VBTN_W + 12  # 140
+NP_BAR_W = NP_VP_X - 12 - NP_BAR_X   # ~360
+NP_TR_W = 196                        # prev/pause/next button width
+NP_PREV_X = 8
+NP_PAUSE_X = (PW - NP_TR_W) // 2     # 222
+NP_NEXT_X = PW - 8 - NP_TR_W         # 436
+BARDK = 0x18C3                       # dark bar background
+
+
+def _np_button(x, y, w, h, label, color, filled=False):
+    if filled:
+        prect(x, y, w, h, color)
+        text_c(x + w // 2, y + h // 2 - 7, label, BLACK, 2)
+    else:
+        pframe(x, y, w, h, 3, color)
+        text_c(x + w // 2, y + h // 2 - 7, label, color, 2)
 
 
 def _draw_vol(vol):
-    prect(40, 30, 560, 8, BLACK)
-    text(40, 30, "-", GREY, 1)
-    prect(60, 33, 520, 2, GREY)
-    prect(60, 31, 520 * vol // 100, 6, CYAN)
-    text(586, 30, "+", GREY, 1)
+    prect(0, NP_VOL_Y, PW, NP_VOL_H, BLACK)
+    _np_button(NP_VM_X, NP_VOL_Y, NP_VBTN_W, NP_VOL_H, "VOL -", CYAN)
+    _np_button(NP_VP_X, NP_VOL_Y, NP_VBTN_W, NP_VOL_H, "VOL +", CYAN)
+    by = NP_VOL_Y + 18
+    prect(NP_BAR_X, by, NP_BAR_W, 14, BARDK)
+    prect(NP_BAR_X, by, NP_BAR_W * vol // 100, 14, GREEN)
+    text_c(NP_BAR_X + NP_BAR_W // 2, NP_VOL_Y + 1, "VOLUME  %d%%" % vol, GREY, 1)
 
 
-def _draw_viz(bars):
-    prect(VIZ_X - 4, VIZ_Y, VBARS * (VBAR_W + VBAR_GAP), VIZ_H, BLACK)
-    x = VIZ_X
-    for h in bars:
-        if h > 2:
-            c = CYAN if h < VIZ_H * 3 // 4 else YELLOW
-            prect(x, VIZ_Y + VIZ_H - h, VBAR_W, h, c)
-        prect(x, VIZ_Y + VIZ_H - 2, VBAR_W, 2, GREY)
-        x += VBAR_W + VBAR_GAP
-    return True
+def _draw_transport(paused):
+    prect(0, NP_TR_Y, PW, NP_TR_H, BLACK)
+    _np_button(NP_PREV_X, NP_TR_Y, NP_TR_W, NP_TR_H, "|<  PREV", SKY)
+    _np_button(NP_PAUSE_X, NP_TR_Y, NP_TR_W, NP_TR_H, "PLAY" if paused else "PAUSE", GREEN, filled=not paused)
+    _np_button(NP_NEXT_X, NP_TR_Y, NP_TR_W, NP_TR_H, "NEXT  >|", SKY)
 
 
-def _draw_progress(lcd, sec, frac, paused):
-    prect(12, 126, 200, 16, BLACK)
-    text(12, 128, "%d:%02d" % (sec // 60, sec % 60), WHITE, 2)
-    if paused:
-        text(260, 128, "PAUSED", YELLOW, 2)
-    prect(12, 150, PW - 24, 8, GREY)
+def _draw_progress(lcd, sec, frac):
+    prect(12, 30, PW - 24, 16, BLACK)
+    text(12, 30, "%d:%02d" % (sec // 60, sec % 60), WHITE, 2)
+    prect(12, 47, PW - 24, 4, BARDK)
     if frac > 0:
-        prect(12, 150, int((PW - 24) * frac), 8, CYAN)
-    text(60, 162, "PREV", GREY, 1)
-    text(290, 162, "PAUSE", GREY, 1)
-    text(540, 162, "NEXT", GREY, 1)
+        prect(12, 47, int((PW - 24) * frac), 4, CYAN)
 
 
-class _Viz:
-    def __init__(self):
-        self.bars = [0] * VBARS
-
-    def feed(self, pcm_mv, nbytes):
-        # cheap pseudo-spectrum: sample |amplitude| at VBARS points in the chunk
-        if nbytes < VBARS * 4:
-            return
-        step = (nbytes // 2 // VBARS) & ~1
-        bars = self.bars
-        for i in range(VBARS):
-            o = (i * step) * 2
-            v = pcm_mv[o] | (pcm_mv[o + 1] << 8)
-            if v >= 32768:
-                v -= 65536
-            if v < 0:
-                v = -v
-            h = v * VIZ_H >> 14  # scale: 16384 -> full bar
-            if h > VIZ_H:
-                h = VIZ_H
-            old = bars[i] - 6  # decay
-            bars[i] = h if h > old else (old if old > 0 else 0)
+def _draw_np_all(lcd, name, idx, total, kind, vol, paused, sec, frac):
+    lcd.fill_screen(BLACK)
+    text(10, 6, "<", GREY, 2)
+    nm = name.upper()
+    if len(nm) > 28:
+        nm = nm[:27] + "~"
+    text(36, 7, nm, WHITE, 2)
+    info = "%d/%d %s" % (idx + 1, total, kind)
+    text(PW - 10 - text_width(info, 1), 10, info, GREY, 1)
+    _draw_progress(lcd, sec, frac)
+    _draw_vol(vol)
+    _draw_transport(paused)
 
 
 def _zone_np(px, py):
-    if py < 44:
-        if px < 60:
-            return "back"
-        return "vol-" if px < PW // 2 else "vol+"
-    if py > 120:
-        if px < PW // 3:
+    if py < 28 and px < 60:
+        return "back"
+    if NP_VOL_Y <= py <= NP_VOL_Y + NP_VOL_H:
+        if NP_VM_X <= px <= NP_VM_X + NP_VBTN_W:
+            return "vol-"
+        if NP_VP_X <= px <= NP_VP_X + NP_VBTN_W:
+            return "vol+"
+    if NP_TR_Y <= py <= NP_TR_Y + NP_TR_H:
+        if NP_PREV_X <= px <= NP_PREV_X + NP_TR_W:
             return "prev"
-        if px < 2 * PW // 3:
+        if NP_PAUSE_X <= px <= NP_PAUSE_X + NP_TR_W:
             return "pause"
-        return "next"
+        if NP_NEXT_X <= px <= NP_NEXT_X + NP_TR_W:
+            return "next"
     return None
 
 
@@ -319,8 +318,7 @@ def _play(lcd, inp, codec, tracks, idx):
         sleep_ms(1600)
         return "next"
 
-    _draw_np_static(lcd, name, idx, len(tracks), "%s %dK" % (kind, st.rate // 1000), codec.volume)
-    _draw_progress(lcd, 0, 0, False)
+    _draw_np_all(lcd, name, idx, len(tracks), "%s %dK" % (kind, st.rate // 1000), codec.volume, False, 0, 0)
     lcd.swap()
 
     i2s = I2S(
@@ -338,7 +336,6 @@ def _play(lcd, inp, codec, tracks, idx):
     codec.mute(False)
     codec.amp_on()
 
-    viz = _Viz()
     byte_rate = st.rate * st.ch * 2
     played = 0
     paused = False
@@ -369,7 +366,7 @@ def _play(lcd, inp, codec, tracks, idx):
                 elif z == "pause":
                     paused = not paused
                     codec.mute(paused)
-                    _draw_progress(lcd, played // byte_rate, st.frac(), paused)
+                    _draw_transport(paused)
                     lcd.swap()
                 elif z == "vol-":
                     codec.set_volume(codec.volume - 10)
@@ -389,16 +386,14 @@ def _play(lcd, inp, codec, tracks, idx):
                 break
             i2s.write(st.pcmmv[:n])
             played += n
-            viz.feed(st.pcmmv, n)
 
-            if ticks_diff(now, last_viz) > 90:
+            if ticks_diff(now, last_viz) > 250:
                 last_viz = now
-                _draw_viz(viz.bars)
                 sec = played // byte_rate
                 if sec != last_sec:
                     last_sec = sec
-                    _draw_progress(lcd, sec, st.frac(), paused)
-                lcd.swap()
+                    _draw_progress(lcd, sec, st.frac())
+                    lcd.swap()
 
             if ticks_diff(now, last_gc) > 1000:  # reclaim per-frame garbage (no hang)
                 last_gc = now

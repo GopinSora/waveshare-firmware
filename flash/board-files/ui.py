@@ -95,8 +95,11 @@ def status_bar(lcd, pct, charging, tstr, title="SORA DESK"):
 
 # ---------- box grid ----------
 
-def boxes(lcd, page, items, npages):
-    prect(0, STATUS_H + 1, PW, PH - STATUS_H - 1, BLACK)
+def boxes(lcd, page, items, npages, bg=False):
+    """Launcher tile grid. bg=True keeps a wallpaper visible (no black fill,
+    tiles are framed with a readable label strip)."""
+    if not bg:
+        prect(0, STATUS_H + 1, PW, PH - STATUS_H - 1, BLACK)
     start = page * PER_PAGE
     for i in range(PER_PAGE):
         idx = start + i
@@ -107,9 +110,15 @@ def boxes(lcd, page, items, npages):
         pframe(x, BOX_Y, BOX_W, BOX_H, 3, color)
         prect(x + 3, BOX_Y + 3, BOX_W - 6, 24, color)
         text_c(x + BOX_W // 2, BOX_Y + 8, label, BLACK, 2)
-        text_c(x + BOX_W // 2, BOX_Y + 48, sub[:16], WHITE, 1)
-        if len(sub) > 16:
-            text_c(x + BOX_W // 2, BOX_Y + 62, sub[16:30], GREY, 1)
+        if bg:
+            prect(x + 3, BOX_Y + BOX_H - 21, BOX_W - 6, 18, BLACK)
+            text_c(x + BOX_W // 2, BOX_Y + BOX_H - 16, sub[:16], WHITE, 1)
+        else:
+            text_c(x + BOX_W // 2, BOX_Y + 48, sub[:16], WHITE, 1)
+            if len(sub) > 16:
+                text_c(x + BOX_W // 2, BOX_Y + 62, sub[16:30], GREY, 1)
+    if bg:
+        prect(0, PH - NAV_H, PW, NAV_H, BLACK)  # readable strip behind the nav row
     ny = PH - NAV_H + 5
     if page > 0:
         text(10, ny, "< PREV", WHITE, 2)

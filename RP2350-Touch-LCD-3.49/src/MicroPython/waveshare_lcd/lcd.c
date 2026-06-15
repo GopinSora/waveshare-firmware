@@ -71,8 +71,9 @@ static void tx_param(sh8601_lcd_init_cmd_t *cmds, size_t cmd_len)
 
 static void lcd_apply_brightness(void)
 {
-    // Panel maps 0x25..0xFF to visible brightness; 0x00 switches emission off
-    uint8_t value = (backlight_level == 0) ? 0x00 : 0x25 + (backlight_level * (0xFF - 0x25)) / 100;
+    // Map 1..100 to 0x08..0xFF so a low setting is actually dim (the old 0x25
+    // floor kept "low" at ~23%); 0x00 switches emission off.
+    uint8_t value = (backlight_level == 0) ? 0x00 : 0x08 + (backlight_level * (0xFF - 0x08)) / 100;
     sh8601_lcd_init_cmd_t brightness_cmd = {.cmd = 0x51, .data = &value, .data_bytes = 1, .delay_ms = 0};
     tx_param(&brightness_cmd, 1);
 }

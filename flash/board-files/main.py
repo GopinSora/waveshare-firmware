@@ -14,6 +14,7 @@ import config
 import orient
 import power
 import splash
+import wallpaper
 
 lcd = LCD()
 inp = Touch()
@@ -67,6 +68,29 @@ def time_str():
     return "%02d:%02d" % (t[3], t[4])
 
 
+def _hhmm():
+    r = _get_rtc()
+    if r:
+        try:
+            _, _, _, _, hh, mi, _ = r.datetime()
+            return hh, mi
+        except Exception:
+            pass
+    from time import localtime
+
+    t = localtime()
+    return t[3], t[4]
+
+
+def _load_alarm():
+    try:
+        with open("/alarm.cfg") as f:
+            h, m, en = f.read().strip().split(",")
+            return [int(h), int(m), en == "1"]
+    except (OSError, ValueError):
+        return [7, 0, False]
+
+
 def specs():
     gc.collect()
     free = gc.mem_free()
@@ -96,8 +120,9 @@ def specs():
 
 
 def redraw(page):
-    lcd.fill_screen(ui.BLACK)
-    ui.boxes(lcd, page, ITEMS, NPAGES)
+    if not wallpaper.draw(lcd):
+        lcd.fill_screen(ui.BLACK)
+    ui.boxes(lcd, page, ITEMS, NPAGES, wallpaper.available())
     pct, v, chg, low = power.status()
     ui.status_bar(lcd, pct, chg, time_str())
     lcd.swap()
@@ -105,6 +130,7 @@ def redraw(page):
 
 def launch(mod):
     wl.set_backlight_level(config.get("bright"))  # every app starts at the set brightness
+    wallpaper.free()  # release the 110 KB background buffer for the app
     try:
         gfx.set_flip(orient.current())
         app = __import__(mod)
@@ -173,6 +199,8 @@ def home():
     # baseline charge state (no animation on first boot)
     last_charge = power.status()[2]
     pwr_since = None
+    alarm = _load_alarm()   # checked globally so the alarm fires from any screen
+    fired_min = -1
     while True:
         now = ticks_ms()
 
@@ -213,6 +241,20 @@ def home():
                 last_warn = now
                 ui.low_battery_warn(lcd, pct)
                 redraw(page)
+            # global alarm: fire from any screen, not just the clock app
+            hh, mi = _hhmm()
+            if alarm[2] and hh == alarm[0] and mi == alarm[1] and fired_min != mi:
+                fired_min = mi
+                try:
+                    import clockapp
+
+                    clockapp._alarm_ring(lcd, inp, alarm)
+                except Exception as e:
+                    sys.print_exception(e)
+                redraw(page)
+                last_active = now
+            elif mi != alarm[1]:
+                fired_min = -1
 
         t = ui.get_tap(inp)
         if t:
@@ -229,6 +271,7 @@ def home():
                 idx = page * ui.PER_PAGE + hit[1]
                 if idx < len(APPS):
                     launch(APPS[idx][3])
+                    alarm = _load_alarm()  # pick up any change made in the clock app
                     ui.flush(inp)
                     redraw(page)
                     last_active = ticks_ms()
