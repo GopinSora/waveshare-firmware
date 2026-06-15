@@ -91,7 +91,6 @@ def status_bar(lcd, pct, charging, tstr, title="SORA DESK"):
     text_c(PW // 2, 8, title, CYAN, 1)
     text(PW - 84, 8, "%d%%" % pct, WHITE, 1)
     _batt_icon(PW - 38, 6, pct, charging)
-    prect(PW // 2 - 18, STATUS_H - 2, 36, 2, GREY)  # pull-tab hint
 
 
 # ---------- box grid ----------

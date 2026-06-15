@@ -154,6 +154,30 @@ Schematic: https://www.waveshare.net/w/upload/1/1e/RP2350-Touch-LCD-3.49.pdf
     new Settings -> SET TIME keeps it adjustable. `flash/test/diag.py` dumps
     FS/config/RTC/accel/charge state in one shot — handy for the next session.
 
+**Round 4 (2026-06-15, live-debugged the MP3 hang):**
+25. **"MP3 hangs the whole system after ~10 s" = RAM exhaustion.** Reproduced
+    over serial (`flash/test/music_diag*.py`): with the display loop, free RAM
+    fell ~35 KB/s and hung at ~10 s; without display only ~4 KB/s. Root cause:
+    `lcd.py` did `from waveshare_lcd import <fn>` INSIDE every method, so the
+    ~900 `fill_rect`/s during the visualizer re-ran the import machinery and
+    generated the garbage. FIX: import the C funcs ONCE at module top in
+    `lcd.py` (also `touch.py` — was importing inside the IRQ! — and `qmi.py`).
+    After the fix RAM falls only ~5 KB/s and plays 18 s with NO hang. Also added
+    `gc.collect()` every 1 s in `musicapp._play` as a safety net for long songs.
+26. **Music volume glitched** — was `config.set('vol')` on every +/- tap (a flash
+    write mid-playback). Now saved once on exit of the music app.
+27. **Charging showed with no USB** — the `vv>4.20` heuristic falsely flagged a
+    full battery. Reverted to the BAT_STAT charger line only (GPIO47 low=charging).
+28. **Removed the notification shade** (user asked; was buggy) — dropped the
+    status-bar tap handler in `main.home` and the pull-tab hint in `ui.status_bar`.
+29. **Brightness didn't apply everywhere** — `main.launch` now sets the backlight
+    from config BEFORE `app.run` (not just after); `clockapp` no longer manages
+    its own brightness (it used `get_backlight_level` + tap-to-dim) and respects
+    `config 'bright'`.
+30. **Clock UI redesigned** — shrunk the 7-seg block, added framed ALARM /
+    POMODORO buttons, centered date + back "<", removed tap-to-dim. Battery now
+    via `power.status()` (the C `bat.percentage` uses the wrong /2 divider).
+
 ---
 
 ## 4. The apps (`flash/board-files/`)

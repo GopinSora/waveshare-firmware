@@ -14,6 +14,7 @@ from gfx import prect, pframe, text, text_width, touch_phys, PW, PH
 from es8311 import ES8311
 import player  # reuse mount_sd() and parse_wav()
 import config
+import gc
 
 BLACK = wl.COLOR_BLACK
 WHITE = wl.COLOR_WHITE
@@ -344,6 +345,7 @@ def _play(lcd, inp, codec, tracks, idx):
     result = "done"
     last_tap = ticks_ms()
     last_viz = ticks_ms()
+    last_gc = ticks_ms()
     last_sec = -1
     inp.reset()
 
@@ -371,12 +373,10 @@ def _play(lcd, inp, codec, tracks, idx):
                     lcd.swap()
                 elif z == "vol-":
                     codec.set_volume(codec.volume - 10)
-                    config.set("vol", codec.volume)  # remember it for next time
                     _draw_vol(codec.volume)
                     lcd.swap()
                 elif z == "vol+":
                     codec.set_volume(codec.volume + 10)
-                    config.set("vol", codec.volume)
                     _draw_vol(codec.volume)
                     lcd.swap()
 
@@ -399,6 +399,10 @@ def _play(lcd, inp, codec, tracks, idx):
                     last_sec = sec
                     _draw_progress(lcd, sec, st.frac(), paused)
                 lcd.swap()
+
+            if ticks_diff(now, last_gc) > 1000:  # reclaim per-frame garbage (no hang)
+                last_gc = now
+                gc.collect()
     finally:
         codec.mute(True)
         i2s.deinit()
@@ -445,4 +449,5 @@ def run(lcd, inp, bat=None):
             else:  # next / done
                 idx = (idx + 1) % len(tracks)
 
+    config.set("vol", codec.volume)  # persist the chosen volume on exit
     codec.stop()

@@ -1,25 +1,26 @@
+# Touch wrapper. C functions imported ONCE at module load (the old version
+# imported inside the IRQ callback, which allocates in interrupt context).
+from waveshare_touch import (
+    init as _init,
+    reset as _reset,
+    get_touch_point as _get_touch_point,
+    reset_state as _reset_state,
+)
+from machine import Pin
+
+
 class Touch:
     """RP2350 Touch controller in gesture mode with interrupt handling"""
 
     def __init__(self):
-        from waveshare_touch import init
-        from machine import Pin
-
-        # Initialize touch in gesture mode
-        init()
-        # set pin
+        _init()
         self.pin = Pin(11, Pin.IN, Pin.PULL_UP)
-        # set callback
         self.pin.irq(handler=self.__touch_callback, trigger=Pin.IRQ_FALLING)
-
         self._last_point = (0, 0)
 
     def __del__(self):
-        """Destructor to clean up resources"""
-        from waveshare_touch import reset
-
         self.pin = None
-        reset()
+        _reset()
         self.reset()
 
     @property
@@ -28,14 +29,9 @@ class Touch:
         return self._last_point
 
     def __touch_callback(self, pin):
-        """Touch interrupt callback function"""
-        from waveshare_touch import get_touch_point
-
-        self._last_point = get_touch_point()
+        self._last_point = _get_touch_point()
 
     def reset(self):
         """Reset saved touch state"""
-        from waveshare_touch import reset_state
-
-        reset_state()
+        _reset_state()
         self._last_point = (0, 0)

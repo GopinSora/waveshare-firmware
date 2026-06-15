@@ -104,6 +104,7 @@ def redraw(page):
 
 
 def launch(mod):
+    wl.set_backlight_level(config.get("bright"))  # every app starts at the set brightness
     try:
         gfx.set_flip(orient.current())
         app = __import__(mod)
@@ -218,11 +219,7 @@ def home():
             last_active = now
             px, py = t
             hit = ui.box_hit(px, py)
-            if hit == "status":
-                ui.shade(lcd, inp, specs())
-                ui.flush(inp)
-                redraw(page)
-            elif hit == "prev" and page > 0:
+            if hit == "prev" and page > 0:
                 page -= 1
                 redraw(page)
             elif hit == "next" and page < NPAGES - 1:

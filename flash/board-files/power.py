@@ -68,12 +68,13 @@ def status():
         _ema = v
     _ema = _ema * 0.8 + v * 0.2
     vv = _ema
-    chg = _stat.value() == 0  # open-drain STAT: low = charging
+    # Charging is the charger's STAT line ONLY (GPIO47, open-drain, low=charging).
+    # Do NOT infer it from voltage: a full battery on battery power also sits at
+    # ~4.2 V, which made it falsely show "charging" with no USB connected.
+    chg = _stat.value() == 0
     if config.get("chginv"):
         chg = not chg
-    # Treat a sustained high pack voltage as "on external power" too, so USB
-    # reliably shows as charging even if the BAT_STAT line reads ambiguously.
-    charging = chg or vv > 4.20
+    charging = chg
     pct = _pct_from_v(vv)
     low = pct < 15 and not charging
     return pct, vv, charging, low

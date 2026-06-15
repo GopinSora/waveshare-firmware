@@ -37,12 +37,13 @@ def draw_digit(n, px, py, w, h, t, color):
         prect(px + t, py + t + half, w - 2 * t, t, color)
 
 
-DW, DH, DT = 72, 110, 12
+DW, DH, DT = 66, 96, 11
 GAP = 12
-COLON = 16
-SW, SH, ST = 24, 48, 6
+COLON = 15
+SW, SH, ST = 22, 44, 6
 MW, MH, MT = 16, 30, 4
-Y0 = 46
+Y0 = 28
+BTN_Y, BTN_H = 132, 36
 
 _total = 4 * DW + 3 * GAP + COLON + GAP + 16 + 2 * SW + 6
 X0 = (PW - _total) // 2
@@ -114,30 +115,33 @@ MONTHS = ("", "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
 
 def draw_date(day, month):
     s = "%d %s" % (day, MONTHS[month] if 1 <= month <= 12 else "?")
-    text(10, 6, s, CYAN, 2)
+    text((PW - text_width(s, 2)) // 2, 6, s, CYAN, 2)
 
 
-def render(lcd, hh, mi, ss, day, month, pct, bright, show_overlay, alarm):
+def render(lcd, hh, mi, ss, day, month, pct, alarm):
+    from gfx import pframe
+
     lcd.fill_screen(BLACK)
+    text(8, 6, "<", GREY, 2)
     draw_date(day, month)
     draw_battery(pct)
-    if alarm[2]:
-        s = "AL %02d:%02d" % (alarm[0], alarm[1])
-        text((PW - text_width(s, 1)) // 2, 6, s, YELLOW, 1)
     draw_digit(hh // 10, X_H1, Y0, DW, DH, DT, WHITE)
     draw_digit(hh % 10, X_H2, Y0, DW, DH, DT, WHITE)
     if ss % 2 == 0:
-        prect(X_COL, Y0 + 28, COLON, COLON, WHITE)
-        prect(X_COL, Y0 + 66, COLON, COLON, WHITE)
+        prect(X_COL, Y0 + 24, COLON, COLON, WHITE)
+        prect(X_COL, Y0 + 54, COLON, COLON, WHITE)
     draw_digit(mi // 10, X_M1, Y0, DW, DH, DT, WHITE)
     draw_digit(mi % 10, X_M2, Y0, DW, DH, DT, WHITE)
     draw_digit(ss // 10, X_S1, Y0 + DH - SH, SW, SH, ST, CYAN)
     draw_digit(ss % 10, X_S2, Y0 + DH - SH, SW, SH, ST, CYAN)
-    text(8, PH - 12, "ALARM", GREY, 1)
-    text(PW - 8 - text_width("POMODORO", 1), PH - 12, "POMODORO", GREY, 1)
-    if show_overlay:
-        prect(140, 164, 360, 6, GREY)
-        prect(140, 164, (360 * bright) // 100, 6, CYAN)
+    # bottom buttons: ALARM | POMODORO
+    bw = PW // 2 - 12
+    pframe(8, BTN_Y, bw, BTN_H, 2, YELLOW)
+    text(22, BTN_Y + 5, "ALARM", YELLOW, 2)
+    text(22, BTN_Y + BTN_H - 13, ("%02d:%02d" % (alarm[0], alarm[1])) if alarm[2] else "OFF", GREY, 1)
+    pframe(PW // 2 + 4, BTN_Y, bw, BTN_H, 2, RED)
+    text(PW // 2 + 18, BTN_Y + 5, "POMODORO", RED, 2)
+    text(PW // 2 + 18, BTN_Y + BTN_H - 13, "25 / 5 FOCUS", GREY, 1)
     lcd.swap()
 
 
@@ -279,7 +283,11 @@ def _pomodoro(lcd, inp):
 
 
 def run(lcd, inp, bat):
+    import config
+    import power
+
     gfx.init(lcd, gfx.FLIP)
+    wl.set_backlight_level(config.get("bright"))  # respect the global brightness
 
     rtc = None
     try:
@@ -300,9 +308,7 @@ def run(lcd, inp, bat):
 
     alarm = _load_alarm()
     fired_min = -1
-    bright = wl.get_backlight_level() or 60
     last_state = None
-    overlay_until = ticks_ms()
     last_tap = ticks_ms()
 
     while True:
@@ -322,27 +328,19 @@ def run(lcd, inp, bat):
             last_tap = now
             inp.reset()
             px, py = touch_phys(tx, ty)
-            if px < 70 and py < 45:
+            if py < 40 and px < 70:          # back
                 return
-            elif py > 140 and px < 213:
+            elif py >= BTN_Y and px < PW // 2:   # ALARM button
                 _alarm_screen(lcd, inp, alarm)
                 last_state = None
-            elif py > 140 and px > 426:
+            elif py >= BTN_Y and px >= PW // 2:  # POMODORO button
                 _pomodoro(lcd, inp)
                 last_state = None
-            elif px < PW // 2:
-                bright = max(10, bright - 25)
-                wl.set_backlight_level(bright)
-                overlay_until = ticks_add(now, 1500)
-            else:
-                bright = min(100, bright + 25)
-                wl.set_backlight_level(bright)
-                overlay_until = ticks_add(now, 1500)
 
-        show_overlay = ticks_diff(overlay_until, now) > 0
-        state = (hh, mi, ss, day, month, bat.percentage // 5, bright, show_overlay, alarm[2])
+        pct = power.status()[0]
+        state = (hh, mi, ss, day, month, pct // 5, alarm[2], alarm[0], alarm[1])
         if state != last_state:
             last_state = state
-            render(lcd, hh, mi, ss, day, month, bat.percentage, bright, show_overlay, alarm)
+            render(lcd, hh, mi, ss, day, month, pct, alarm)
 
         sleep_ms(40)
