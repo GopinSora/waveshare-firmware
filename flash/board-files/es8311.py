@@ -51,19 +51,23 @@ class ES8311:
         self._w(0x37, 0x08)  # bypass DAC equalizer
         self.set_volume(self._vol)
 
-    def mic_setup(self, gain=8):
+    def mic_setup(self, gain=4):
         """Enable the onboard analog microphone (call after start()).
-        gain 0..10 drives the ANALOG PGA (clean). Digital volume stays near
-        0 dB so loud speech doesn't clip (clipping is what made it sound thin)."""
+        gain 0..10. Tuned to be LESS sensitive than before (it was clipping and
+        picking up the whole room): the analog PGA is mapped gently and the ADC
+        DIGITAL volume sits BELOW 0 dB and scales with the slider, so even at max
+        gain there is headroom. Low end is kept (HPF off) so it isn't thin."""
         g = 0 if gain < 0 else (10 if gain > 10 else gain)
-        self._w(0x17, 0x00)          # mute ADC while reconfiguring
-        self._w(0x14, 0x10 | g)      # analog mic, PGA gain in low nibble (0..10)
-        self._w(0x16, (g * 7) // 10)  # ADC PGA gain stage 0..7
-        self._w(0x18, 0x00)          # ALC off (no pumping / breathing)
+        self._w(0x17, 0x00)              # mute ADC while reconfiguring
+        self._w(0x14, 0x10 | ((g * 6) // 10))  # analog mic + gentle PGA stage 0..6
+        self._w(0x16, (g * 4) // 10)     # ADC analog gain scale 0..4 (was 0..7)
+        self._w(0x18, 0x00)              # ALC off (no pumping / breathing)
         self._w(0x1A, 0x00)
-        self._w(0x1B, 0x00)          # ADC HPF off -> keep low frequencies (no thinness)
-        self._w(0x1C, 0x66)          # gentle DC cancel only
-        self._w(0x17, 0xC0)          # ADC digital volume ~0 dB (headroom, no clip)
+        self._w(0x1B, 0x00)              # ADC HPF off -> keep low frequencies
+        self._w(0x1C, 0x66)              # gentle DC cancel only
+        # ADC digital volume: 0xBF = 0 dB. Stay under it: ~-15.5 dB (g=0) up to
+        # ~-0.5 dB (g=10). This is the main "less sensitive" knob (clean digital).
+        self._w(0x17, 0xA0 + g * 3)
 
     def set_volume(self, vol):
         """0..100; ~75 is a sensible default."""

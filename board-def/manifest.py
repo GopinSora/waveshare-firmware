@@ -1,7 +1,7 @@
 # Frozen manifest for the Waveshare RP2350-Touch-LCD-3.49 build.
 # Bakes the whole Sora Desk Tool app into the firmware so it ships inside the
 # UF2 (drag-and-drop via BOOTSEL) instead of needing a serial file copy.
-SRC = "/mnt/c/Users/gopin/Downloads/Waveshare-master/Waveshare-master/flash/board-files"
+SRC = "/mnt/c/Users/gopin/Desktop/IMPORTANT/Waveshare-firmware/Waveshare-master/flash/board-files"
 
 freeze(SRC, (
     "boot.py",

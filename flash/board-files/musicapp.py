@@ -13,6 +13,7 @@ import gfx
 from gfx import prect, pframe, text, text_width, touch_phys, PW, PH
 from es8311 import ES8311
 import player  # reuse mount_sd() and parse_wav()
+import config
 
 BLACK = wl.COLOR_BLACK
 WHITE = wl.COLOR_WHITE
@@ -370,10 +371,12 @@ def _play(lcd, inp, codec, tracks, idx):
                     lcd.swap()
                 elif z == "vol-":
                     codec.set_volume(codec.volume - 10)
+                    config.set("vol", codec.volume)  # remember it for next time
                     _draw_vol(codec.volume)
                     lcd.swap()
                 elif z == "vol+":
                     codec.set_volume(codec.volume + 10)
+                    config.set("vol", codec.volume)
                     _draw_vol(codec.volume)
                     lcd.swap()
 
@@ -412,6 +415,9 @@ def run(lcd, inp, bat=None):
         _msg(lcd, ["AUDIO CODEC ERROR", str(e)], RED)
         _wait_tap(inp)
         return
+
+    config.load()
+    codec.set_volume(config.get("vol"))  # apply the saved default volume
 
     try:
         player.mount_sd()

@@ -4,7 +4,10 @@ Project: turn a **Waveshare RP2350-Touch-LCD-3.49** (640×172 AMOLED bar, RP2350
 into a multi-app "desk tool" running MicroPython. This file is the running
 record so work can continue in a new session.
 
-Repo root: `C:\Users\gopin\Downloads\Waveshare-master\Waveshare-master`
+Repo root: `C:\Users\gopin\Desktop\IMPORTANT\Waveshare-firmware\Waveshare-master`
+(moved here from `Downloads`, and is now its OWN dedicated git repo — the first
+commit is "Baseline", fixes follow. It used to sit untracked inside the giant
+`C:\Users\gopin` home-dir repo.)
 Board on USB: **COM20** (VID 0x2E8A). COM3/COM4 are the PC's Bluetooth, ignore.
 
 ---
@@ -28,7 +31,7 @@ wsl -d Ubuntu -e bash -c 'cd ~/waveshare-build/micropython/ports/rp2 && \
   make BOARD=WAVESHARE_RP2350_TOUCH_LCD_349 \
   USER_C_MODULES=$HOME/waveshare-build/modules/waveshare_modules.cmake -j12 && \
   cp build-WAVESHARE_RP2350_TOUCH_LCD_349/firmware.uf2 \
-  "/mnt/c/Users/gopin/Downloads/Waveshare-master/Waveshare-master/flash/SoraDeskTool-RP2350-3.49.uf2"'
+  "/mnt/c/Users/gopin/Desktop/IMPORTANT/Waveshare-firmware/Waveshare-master/flash/SoraDeskTool-RP2350-3.49.uf2"'
 ```
 The frozen file list is `board-def/manifest.py` (also copied into the WSL board dir).
 After a rebuild the user only needs to re-drag the new firmware UF2 (no re-nuke
@@ -85,6 +88,24 @@ Schematic: https://www.waveshare.net/w/upload/1/1e/RP2350-Touch-LCD-3.49.pdf
    claim for I2S** — fixed in the C drivers earlier (see `RP2350-Touch-LCD-3.49/src`).
 9. **MP3 playback** — added `waveshare_mp3` C module (minimp3) to firmware;
    needs PICO_STACK_SIZE=0x4000 (patched in WSL `ports/rp2/CMakeLists.txt`).
+10. **Power button only worked at the launcher** — holding it while an app
+    (e.g. Settings) was open did nothing; only `main`'s loop polled it. Added a
+    global `machine.Timer` watchdog in `power.py` (`start_watchdog`, kicked off
+    from `boot.py`) that powers off on a ~1.7 s hold from ANY app. It also
+    re-asserts the latch on release so a USB power-off attempt can't leave the
+    latch low (which would have killed the board on a later unplug).
+11. **Settings text overlapped** — old `ui.pick` list rows were too short for a
+    size-2 label + sub line. Settings AND the recorder tape list now use the new
+    `ui.box_pick` (launcher-style box grid: label strip + big value + sub).
+12. **Music volume didn't persist** — `musicapp` never read `config 'vol'`. It
+    now applies the saved volume on start and writes it back on each +/- tap.
+    (Brightness + mic already persisted via `/config.txt`; they only reset if you
+    re-drag `flash_nuke.uf2`, which wipes the filesystem.)
+13. **Mic too sensitive** — `es8311.mic_setup` re-tuned: gentler analog PGA (0..6)
+    + ADC analog scale (0..4) and a sub-0 dB ADC digital volume `0xA0 + gain*3`.
+    Default `mic` gain lowered 8 -> 4.
+14. **Recorder** — added an on-screen keyboard (`ui.text_input`) so tapes can be
+    RENAMEd (PLAY | RENAME | DELETE), tape list is box-style, landing redrawn.
 
 ---
 
@@ -111,11 +132,15 @@ es8311, pcf85063a, beeper, player, fontdata, frames) and `usb/device/*` (HID).
 
 ## 5. OPEN ISSUES / TODO for next session
 
-- [ ] **MIC QUALITY — unverified.** User reported "only high notes / thin". Latest
-  `es8311.mic_setup` moves gain to the analog PGA and removes the ADC high-pass
-  (REG1B=0, digital vol 0xC0 to avoid clipping). NEEDS the user to record + play
-  back and report. If still thin, suspect I2S RX sample alignment (try 32-bit RX
-  → take high 16 bits) or codec ADC channel slot.
+- [ ] **MIC LEVEL — re-tuned, unverified.** Was "too sensitive" (clips / picks up
+  the whole room). `es8311.mic_setup` now: analog PGA `0x14=0x10|(g*6//10)`,
+  analog scale `0x16=g*4//10`, ADC digital vol `0x17=0xA0+g*3` (~-15.5 dB at g=0
+  .. ~-0.5 dB at g=10); default gain 8 -> 4. NEEDS a record + playback check. If
+  now too QUIET, raise MIC GAIN in Settings or bump the `0x17` base. HPF is still
+  off (REG1B=0) so lows are kept; if thin again revisit I2S RX alignment.
+- [ ] **Verify the new shell bits on hardware:** global power-off hold from inside
+  an app (battery), Settings box menu + value persistence, recorder RENAME
+  keyboard + box tape list. All written but not yet run on the board.
 - [ ] **Charge polarity guess.** BAT_STAT (GPIO47) assumed low=charging. If the
   charge icon shows backwards, Settings → Charge Fix toggles `config 'chginv'`.
 - [ ] **Rotation axis guess.** Auto-rotate default `rotaxis=0`. If it flips the

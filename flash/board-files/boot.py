@@ -8,3 +8,13 @@ from machine import Pin
 
 # Keep a module-global reference so the pin object is never garbage collected.
 sys_en = Pin(39, Pin.OUT, value=1)
+
+# Start the global long-press power-off watchdog so holding the power button
+# shuts the board down from ANY app, not just the launcher. Guarded so a
+# failure here can never stop the board from booting.
+try:
+    import power
+
+    power.start_watchdog()
+except Exception as e:
+    print("power watchdog start failed:", e)

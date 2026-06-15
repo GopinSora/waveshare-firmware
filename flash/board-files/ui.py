@@ -218,6 +218,151 @@ def pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
         sleep_ms(20)
 
 
+def box_pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
+    """Box-grid tappable menu (same look as the launcher) — fixes the text
+    overlap of the old list rows. items: (label, sub, color[, value]).
+    Returns selected index, or -1 for the back arrow."""
+    per = PER_PAGE
+    npages = max(1, (len(items) + per - 1) // per)
+    page = 0
+    bx_y = HDR_H + 8
+    bx_h = PH - HDR_H - NAV_H - 12   # tall box -> room for value + sub, no overlap
+
+    def draw(pressed=-1):
+        prect(0, HDR_H + 2, PW, PH - HDR_H - 2, BLACK)
+        start = page * per
+        for i in range(per):
+            idx = start + i
+            if idx >= len(items):
+                break
+            it = items[idx]
+            label, sub, color = it[0], it[1], it[2]
+            val = it[3] if len(it) > 3 else ""
+            x = box_x(i)
+            if idx == pressed:
+                prect(x, bx_y, BOX_W, bx_h, DK)
+            pframe(x, bx_y, BOX_W, bx_h, 3, color)
+            prect(x + 3, bx_y + 3, BOX_W - 6, 22, color)
+            lsz = 2 if text_width(label, 2) <= BOX_W - 10 else 1  # shrink long labels
+            text_c(x + BOX_W // 2, bx_y + (7 if lsz == 2 else 9), label[:20], BLACK, lsz)
+            if val:
+                text_c(x + BOX_W // 2, bx_y + bx_h // 2 - 4, str(val)[:12], WHITE, 2)
+            if sub:
+                text_c(x + BOX_W // 2, bx_y + bx_h - 18, sub[:18], GREY, 1)
+        ny = PH - NAV_H + 5
+        if page > 0:
+            text(10, ny, "< PREV", WHITE, 2)
+        for p in range(npages):
+            prect(PW // 2 - npages * 7 + p * 14, ny + 6, 9, 5, accent if p == page else GREY)
+        if page < npages - 1:
+            text(PW - text_width("NEXT >", 2) - 10, ny, "NEXT >", WHITE, 2)
+        header(title, accent)
+        lcd.swap()
+
+    draw()
+    flip = gfx.FLIP
+    inp.reset()
+    while True:
+        if orient_fn is not None:
+            f = orient_fn()
+            if f != flip:
+                flip = f
+                gfx.set_flip(f)
+                draw()
+        t = get_tap(inp)
+        if t:
+            px, py = t
+            if in_back(px, py):
+                return -1
+            ny = PH - NAV_H
+            if py >= ny:
+                if px < PW // 3 and page > 0:
+                    page -= 1
+                    draw()
+                elif px > PW * 2 // 3 and page < npages - 1:
+                    page += 1
+                    draw()
+            elif py >= bx_y:
+                for i in range(per):
+                    x = box_x(i)
+                    if x <= px < x + BOX_W:
+                        idx = page * per + i
+                        if idx < len(items):
+                            draw(pressed=idx)
+                            sleep_ms(90)
+                            return idx
+        sleep_ms(20)
+
+
+_KB_ROWS = ("1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
+_KB_CHARS = "1234567890QWERTYUIOPASDFGHJKLZXCVBNM_"  # valid filename chars
+_KB_Y = 58
+_KB_RH = 22
+
+
+def text_input(lcd, inp, title, initial="", maxlen=12):
+    """On-screen keyboard. Returns the typed string (A-Z 0-9, space->_), or
+    None if the back arrow is tapped. Used for renaming recordings."""
+    text_buf = [c for c in str(initial).upper() if c in _KB_CHARS][:maxlen]
+
+    def draw():
+        prect(0, HDR_H + 1, PW, PH - HDR_H - 1, BLACK)
+        s = "".join(text_buf)
+        sz = 3 if text_width(s + "_", 3) < PW - 24 else 2
+        text(14, 34, s + "_", WHITE, sz)
+        for r, row in enumerate(_KB_ROWS):
+            n = len(row)
+            kw = (PW - 8) // 10
+            x0 = (PW - n * kw) // 2
+            y = _KB_Y + r * _KB_RH
+            for c, ch in enumerate(row):
+                kx = x0 + c * kw
+                pframe(kx, y, kw - 3, _KB_RH - 3, 1, GREY)
+                text_c(kx + (kw - 3) // 2, y + 3, ch, WHITE, 2)
+        y = _KB_Y + 4 * _KB_RH
+        third = PW // 3
+        for lbl, col, c in (("DEL", RED, 0), ("SPACE", GREY, 1), ("OK", GREEN, 2)):
+            kx = c * third + 6
+            kw = third - 12
+            pframe(kx, y, kw, _KB_RH - 3, 1, col)
+            text_c(kx + kw // 2, y + 3, lbl, col, 2)
+        header(title, CYAN)
+        lcd.swap()
+
+    draw()
+    inp.reset()
+    while True:
+        t = get_tap(inp, 150)
+        if t:
+            px, py = t
+            if in_back(px, py):
+                return None
+            if py >= _KB_Y:
+                r = (py - _KB_Y) // _KB_RH
+                if r < 4:
+                    row = _KB_ROWS[r]
+                    n = len(row)
+                    kw = (PW - 8) // 10
+                    x0 = (PW - n * kw) // 2
+                    c = (px - x0) // kw
+                    if 0 <= c < n and len(text_buf) < maxlen:
+                        text_buf.append(row[c])
+                        draw()
+                elif r == 4:
+                    third = PW // 3
+                    if px < third:          # DEL
+                        if text_buf:
+                            text_buf.pop()
+                        draw()
+                    elif px < 2 * third:    # SPACE -> underscore (filename safe)
+                        if len(text_buf) < maxlen:
+                            text_buf.append("_")
+                        draw()
+                    else:                   # OK
+                        return "".join(text_buf)
+        sleep_ms(20)
+
+
 def slider_row(lcd, inp, label, value, vmin, vmax, step, accent=CYAN):
     v = value
 

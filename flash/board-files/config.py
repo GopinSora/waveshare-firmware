@@ -4,7 +4,7 @@ _DEFAULTS = {
     "rot": 0,         # 0 auto, 1 lock-normal, 2 lock-flipped
     "rotaxis": 0,     # which accel axis drives auto-rotate (0 or 1)
     "rotinv": 0,      # invert auto-rotate direction
-    "mic": 8,         # mic gain 0..10
+    "mic": 4,         # mic gain 0..10 (lowered: mic was too sensitive)
     "vol": 75,        # music volume 0..100
     "chginv": 0,      # invert charge-status polarity if it reads backwards
     "usbedge": 0,     # which screen edge the USB animation pulses from

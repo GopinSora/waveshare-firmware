@@ -9,6 +9,7 @@
 # NOTE: the C battery driver multiplies the ADC by 2, but the real divider is
 # /3, which is why it read ~0%. We read the RAW ADC and scale by 3 ourselves.
 from machine import Pin
+from time import ticks_ms, ticks_diff
 import config
 
 _b = None
@@ -16,6 +17,16 @@ _stat = Pin(47, Pin.IN, Pin.PULL_UP)
 _btn = Pin(38, Pin.IN, Pin.PULL_UP)
 _sys_en = Pin(39, Pin.OUT, value=1)
 _ema = None
+
+# --- global power-button watchdog ---
+# A machine.Timer polls the button no matter what app loop is running, so a
+# long-press always powers the board off (the old code only checked the button
+# in main's launcher loop, so holding it while e.g. Settings was open did
+# nothing). The callback only touches pins (allocation-free, ISR-safe).
+PWR_HOLD_MS = 1700      # a touch longer than main's 1500 so the launcher keeps
+                        # its "POWERING OFF" animation; this is the catch-all.
+_hold_start = None
+_timer = None
 
 
 def _batt():
@@ -73,3 +84,28 @@ def button_pressed():
 def power_off():
     """Drop the latch — board powers down (battery only; USB keeps it alive)."""
     _sys_en.value(0)
+
+
+def _watch(_t):
+    # Runs from the Timer ISR every ~150 ms. No allocation: just read/set pins.
+    global _hold_start
+    if _btn.value() == 0:                      # button held (active low)
+        if _hold_start is None:
+            _hold_start = ticks_ms()
+        elif ticks_diff(ticks_ms(), _hold_start) >= PWR_HOLD_MS:
+            _sys_en.value(0)                   # power off (no-op while on USB)
+    else:
+        _hold_start = None
+        # Whenever the button isn't held, keep the latch asserted. On battery a
+        # real power-off has already cut VSYS so this never runs; on USB it
+        # re-arms the latch after a hold attempt so a later unplug won't kill us.
+        _sys_en.value(1)
+
+
+def start_watchdog():
+    """Start the global long-press power-off watchdog (call once from boot)."""
+    global _timer
+    if _timer is None:
+        from machine import Timer
+
+        _timer = Timer(period=150, mode=Timer.PERIODIC, callback=_watch)

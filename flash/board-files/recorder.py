@@ -21,6 +21,7 @@ DK = ui.DK
 GREEN = ui.GREEN
 YELLOW = ui.YELLOW
 RED = ui.RED
+SKY = ui.SKY
 
 RATE = 16000
 REC_DIR = "/sd/rec"
@@ -215,20 +216,28 @@ def _play(lcd, inp, codec, name):
 
 
 def _detail(lcd, inp, codec, name):
+    BTN_Y, BTN_H = 104, 54
+    third = PW // 3
+    holder = [name]   # current filename (changes on rename); list = no closure rebind
+
     def draw(confirm=False):
+        cur = holder[0]
+        base = cur.rsplit(".", 1)[0]
+        d = _duration_s(cur)
         lcd.fill_screen(BLACK)
-        d = _duration_s(name)
-        text_c(PW // 2, 38, name.rsplit(".", 1)[0], WHITE, 3)
-        text_c(PW // 2, 72, "LENGTH %d:%02d" % (d // 60, d % 60), GREY, 1)
+        text_c(PW // 2, 40, base, WHITE, 3)
+        text_c(PW // 2, 74, "LENGTH %d:%02d" % (d // 60, d % 60), GREY, 1)
         if confirm:
-            text_c(PW // 2, 90, "TAP DELETE AGAIN TO CONFIRM", YELLOW, 1)
-        pframe(70, 104, 210, 54, 3, GREEN)
-        pcircle(110, 131, 16, GREEN)
-        text(150, 120, "PLAY", GREEN, 3)
-        pframe(360, 104, 210, 54, 3, RED)
-        prect(395, 119, 24, 24, RED)
-        text(440, 120, "DELETE", RED, 2)
-        ui.header(name.rsplit(".", 1)[0], CYAN)
+            text_c(PW // 2, 92, "TAP DELETE AGAIN TO CONFIRM", YELLOW, 1)
+        # PLAY | RENAME | DELETE across the bottom thirds
+        pframe(8, BTN_Y, third - 16, BTN_H, 3, GREEN)
+        pcircle(42, BTN_Y + BTN_H // 2, 13, GREEN)
+        text_c(third // 2 + 18, BTN_Y + BTN_H // 2 - 8, "PLAY", GREEN, 2)
+        pframe(third + 8, BTN_Y, third - 16, BTN_H, 3, SKY)
+        text_c(third + third // 2, BTN_Y + BTN_H // 2 - 8, "RENAME", SKY, 2)
+        pframe(2 * third + 8, BTN_Y, third - 16, BTN_H, 3, RED)
+        text_c(2 * third + third // 2, BTN_Y + BTN_H // 2 - 8, "DELETE", RED, 2)
+        ui.header(base, CYAN)
         lcd.swap()
 
     confirm = False
@@ -240,19 +249,30 @@ def _detail(lcd, inp, codec, name):
             px, py = t
             if ui.in_back(px, py):
                 return False
-            if 70 <= px <= 280 and 104 <= py <= 158:
-                _play(lcd, inp, codec, name)
-                confirm = False
-                draw()
-            elif 360 <= px <= 570 and 104 <= py <= 158:
-                if confirm:
-                    try:
-                        os.remove(REC_DIR + "/" + name)
-                    except OSError:
-                        pass
-                    return True
-                confirm = True
-                draw(True)
+            if BTN_Y <= py <= BTN_Y + BTN_H:
+                if px < third:                       # PLAY
+                    _play(lcd, inp, codec, holder[0])
+                    confirm = False
+                    draw()
+                elif px < 2 * third:                 # RENAME
+                    newbase = ui.text_input(lcd, inp, "RENAME TAPE", holder[0].rsplit(".", 1)[0])
+                    if newbase and newbase + ".WAV" != holder[0]:
+                        try:
+                            os.rename(REC_DIR + "/" + holder[0], REC_DIR + "/" + newbase + ".WAV")
+                            holder[0] = newbase + ".WAV"
+                        except OSError:
+                            ui.toast(lcd, "RENAME FAILED", RED, 1200)
+                    confirm = False
+                    draw()
+                else:                                # DELETE (two-tap confirm)
+                    if confirm:
+                        try:
+                            os.remove(REC_DIR + "/" + holder[0])
+                        except OSError:
+                            pass
+                        return True
+                    confirm = True
+                    draw(True)
         sleep_ms(20)
 
 
@@ -262,9 +282,10 @@ def _library(lcd, inp, codec):
         if not recs:
             ui.toast(lcd, "NO RECORDINGS YET", GREY, 1300)
             return
-        items = [(n.rsplit(".", 1)[0], "%d:%02d" % (_duration_s(n) // 60, _duration_s(n) % 60), CYAN)
+        items = [(n.rsplit(".", 1)[0], "tap to open", CYAN,
+                  "%d:%02d" % (_duration_s(n) // 60, _duration_s(n) % 60))
                  for n in recs]
-        sel = ui.pick(lcd, inp, "TAPES", items, CYAN)
+        sel = ui.box_pick(lcd, inp, "TAPES", items, CYAN)
         if sel == -1:
             return
         _detail(lcd, inp, codec, recs[sel])
@@ -274,14 +295,15 @@ def _landing(lcd):
     recs = _recordings()
     lcd.fill_screen(BLACK)
     ui.header("TAPE RECORDER", RED)
-    _cassette(PW // 2, 64, 0)
-    # big record button
-    pcircle(196, 130, 34, RED)
-    pcircle_o(196, 130, 39, WHITE)
-    text_c(196, 124, "REC", WHITE, 2)
-    # library button
-    pframe(360, 108, 220, 46, 3, CYAN)
-    text_c(470, 122, "TAPES (%d)" % len(recs), CYAN, 2)
+    _cassette(PW // 2, 66, 0)
+    # big round record button (left)
+    pcircle(150, 132, 32, RED)
+    pcircle_o(150, 132, 37, WHITE)
+    text_c(150, 126, "REC", WHITE, 2)
+    # tapes library button (right)
+    pframe(322, 106, 296, 56, 3, CYAN)
+    text_c(470, 116, "TAPES", CYAN, 3)
+    text_c(470, 144, "%d saved" % len(recs), GREY, 1)
     lcd.swap()
 
 
@@ -305,12 +327,12 @@ def run(lcd, inp, bat=None):
             px, py = t
             if ui.in_back(px, py):
                 return
-            dx, dy = px - 196, py - 130
-            if dx * dx + dy * dy <= 48 * 48:  # record button
+            dx, dy = px - 150, py - 132
+            if dx * dx + dy * dy <= 42 * 42:  # record button
                 _record(lcd, inp, codec)
                 ui.flush(inp)
                 _landing(lcd)
-            elif 360 <= px <= 580 and 108 <= py <= 154:  # tapes
+            elif 322 <= px <= 618 and 106 <= py <= 162:  # tapes
                 _library(lcd, inp, codec)
                 ui.flush(inp)
                 _landing(lcd)
