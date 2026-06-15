@@ -63,18 +63,25 @@ def _get_rtc():
     return _rtc or None
 
 
+def _fmt_hm(hh, mi):
+    if config.get("h12"):
+        h = hh % 12
+        return "%d:%02d%s" % (12 if h == 0 else h, mi, "P" if hh >= 12 else "A")
+    return "%02d:%02d" % (hh, mi)
+
+
 def time_str():
     r = _get_rtc()
     if r:
         try:
             y, mo, d, _, hh, mi, ss = r.datetime()
-            return "%02d:%02d" % (hh, mi)
+            return _fmt_hm(hh, mi)
         except Exception:
             pass
     from time import localtime
 
     t = localtime()
-    return "%02d:%02d" % (t[3], t[4])
+    return _fmt_hm(t[3], t[4])
 
 
 def _tile_x(i):

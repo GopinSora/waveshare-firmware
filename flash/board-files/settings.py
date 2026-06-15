@@ -139,6 +139,7 @@ def run(lcd, inp, bat=None):
             ("BRIGHTNESS", "screen backlight", ui.YELLOW, "%d%%" % config.get("bright")),
             ("ROTATION", "auto gyro / lock", ui.SKY, ROT_NAMES[rot]),
             ("SET TIME", "clock and date", ui.GREEN, _rtc_hhmm()),
+            ("TIME FORMAT", "12 or 24 hour", ui.SKY, "12H" if config.get("h12") else "24H"),
             ("MIC GAIN", "recorder input level", ui.ORANGE, str(config.get("mic"))),
             ("MUSIC VOL", "default volume", ui.GREEN, "%d%%" % config.get("vol")),
             ("CALIBRATE TILT", "fix auto-rotate", ui.CYAN, ""),
@@ -159,19 +160,21 @@ def run(lcd, inp, bat=None):
         elif sel == 2:
             _set_time(lcd, inp)
         elif sel == 3:
+            config.set("h12", 0 if config.get("h12") else 1)
+        elif sel == 4:
             v = ui.slider_row(lcd, inp, "MIC GAIN", config.get("mic"), 0, 10, 1, ui.ORANGE)
             config.set("mic", v)
-        elif sel == 4:
+        elif sel == 5:
             v = ui.slider_row(lcd, inp, "MUSIC VOLUME", config.get("vol"), 0, 100, 5, ui.GREEN)
             config.set("vol", v)
-        elif sel == 5:
-            _calibrate(lcd, inp)
         elif sel == 6:
+            _calibrate(lcd, inp)
+        elif sel == 7:
             config.set("chginv", 0 if config.get("chginv") else 1)
             ui.toast(lcd, "CHARGE POLARITY FLIPPED", ui.RED, 1200)
-        elif sel == 7:
-            _sd_info(lcd)
         elif sel == 8:
+            _sd_info(lcd)
+        elif sel == 9:
             _about(lcd, inp)
 
 

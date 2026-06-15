@@ -126,13 +126,22 @@ def draw_date(day, month):
 
 def render(lcd, hh, mi, ss, day, month, pct, alarm):
     from gfx import pframe
+    import config
 
     lcd.fill_screen(BLACK)
     text(8, 6, "<", GREY, 2)
     draw_date(day, month)
     draw_battery(pct)
-    draw_digit(hh // 10, X_H1, Y0, DW, DH, DT, WHITE)
-    draw_digit(hh % 10, X_H2, Y0, DW, DH, DT, WHITE)
+    if config.get("h12"):
+        text(486, 8, "PM" if hh >= 12 else "AM", SKY, 2)
+        dh = hh % 12
+        if dh == 0:
+            dh = 12
+    else:
+        dh = hh
+    if dh >= 10:  # 12-hour mode drops the leading zero
+        draw_digit(dh // 10, X_H1, Y0, DW, DH, DT, WHITE)
+    draw_digit(dh % 10, X_H2, Y0, DW, DH, DT, WHITE)
     if ss % 2 == 0:
         prect(X_COL, Y0 + 24, COLON, COLON, WHITE)
         prect(X_COL, Y0 + 54, COLON, COLON, WHITE)

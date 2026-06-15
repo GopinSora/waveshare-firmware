@@ -4,7 +4,7 @@
 #   python pc_agent.py
 #
 # Sends one INFO line on connect, then S lines twice a second.
-#   INFO|cpu_name|phys|logical|ram_total_mb|gpu_name
+#   INFO|cpu_name|phys|logical|ram_total_mb|gpu_name|Y,m,d,H,M,S  (sets the RTC)
 #   S|cpu|c0,c1,..|ram_used_mb|ram_total_mb|up_kbs|down_kbs|disk|gpu_load|vram_used|vram_total|HH:MM:SS
 import time
 import subprocess
@@ -88,8 +88,10 @@ def main():
             try:
                 ser = serial.Serial(port, 115200, timeout=1, write_timeout=2)
                 print("Connected:", port)
-                ser.write(("INFO|%s|%d|%d|%d|%s\n" % (
-                    cname[:40], phys, logical, ram_total_mb, gname[:40])).encode())
+                # INFO also carries the PC clock so the board can auto-set its RTC
+                ser.write(("INFO|%s|%d|%d|%d|%s|%s\n" % (
+                    cname[:40], phys, logical, ram_total_mb, gname[:40],
+                    time.strftime("%Y,%m,%d,%H,%M,%S"))).encode())
             except serial.SerialException:
                 ser = None
                 time.sleep(2)

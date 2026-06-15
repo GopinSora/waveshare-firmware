@@ -140,6 +140,15 @@ def run(lcd, inp, bat=None):
                     if line.startswith("INFO|"):
                         info = {"cpu": p[1], "phys": int(p[2]), "log": int(p[3]),
                                 "ram": int(p[4]), "gpu": p[5]}
+                        if len(p) > 6:  # auto-set the RTC from the PC clock
+                            try:
+                                from pcf85063a import PCF85063A
+
+                                dt = [int(x) for x in p[6].split(",")]
+                                PCF85063A().set_datetime(dt[0], dt[1], dt[2], 0,
+                                                         dt[3], dt[4], dt[5])
+                            except Exception:
+                                pass
                     elif line.startswith("S|"):
                         d = {
                             "cpu": int(float(p[1])),
