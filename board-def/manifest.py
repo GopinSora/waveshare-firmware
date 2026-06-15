@@ -22,6 +22,8 @@ freeze(SRC, (
     "config.py",
     "splash.py",
     "wallpaper.py",
+    "games.py",
+    "tools.py",
     "settings.py",
     "recorder.py",
     "pcmon.py",

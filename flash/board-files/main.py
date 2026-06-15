@@ -1,7 +1,6 @@
-# main.py — Sora Desk Tool shell: robot splash, status bar, box launcher,
-# tap-down notification shade, idle standby, charge animation, power button.
-import gc
-import os
+# main.py — Sora Desk Tool shell: robot splash, optional wallpaper on start,
+# a 3-tile launcher (MUSIC / GAMES / TOOLS), idle standby clock, charge
+# animation, global alarm and the power button.
 import sys
 from time import sleep_ms, ticks_ms, ticks_diff
 import waveshare_lcd as wl
@@ -23,21 +22,20 @@ config.load()
 wl.set_backlight_level(config.get("bright"))
 gfx.init(lcd, orient.current())
 
+# Three big top-level tiles. Games and tools live in their own sub-menus so the
+# main screen never needs paging (the small prev/next arrows caused mis-taps).
 APPS = (
-    ("MUSIC", "MP3 WAV visualizer", ui.SKY, "musicapp"),
-    ("PC MON", "live CPU RAM GPU", ui.GREEN, "pcmon"),
-    ("MACRO", "USB shortcuts", ui.ORANGE, "macropad"),
-    ("RECORD", "voice memos", ui.RED, "recorder"),
-    ("GAME", "breakout", ui.VIOLET, "game"),
-    ("MAZE", "tilt marble", ui.YELLOW, "tiltgame"),
-    ("LEVEL", "spirit level", ui.CYAN, "level"),
-    ("CLOCK", "alarm pomodoro", ui.SKY, "clockapp"),
-    ("SETTINGS", "all options", ui.GREY, "settings"),
+    ("MUSIC", "songs and player", ui.SKY, "musicapp"),
+    ("GAMES", "play and have fun", ui.VIOLET, "games"),
+    ("TOOLS", "clock record settings", ui.GREEN, "tools"),
 )
-ITEMS = [(a[0], a[1], a[2]) for a in APPS]
-NPAGES = (len(APPS) + ui.PER_PAGE - 1) // ui.PER_PAGE
 IDLE_MS = 30000
 PWR_HOLD_MS = 1500
+
+TILE_GAP = 10
+TILE_W = (ui.PW - TILE_GAP * 4) // 3
+TILE_Y = ui.STATUS_H + 8
+TILE_H = ui.PH - ui.STATUS_H - 16
 
 _rtc = None
 
@@ -91,38 +89,28 @@ def _load_alarm():
         return [7, 0, False]
 
 
-def specs():
-    gc.collect()
-    free = gc.mem_free()
-    try:
-        s = os.statvfs("/")
-        flash = "%dK free" % (s[0] * s[3] // 1024)
-    except OSError:
-        flash = "n/a"
-    pct, v, chg, low = power.status()
-    up = ticks_ms() // 1000
-    temp = "n/a"
-    try:
-        from qmi import QMI
-
-        temp = "%.1f C" % QMI().temperature
-    except Exception:
-        pass
-    return [
-        ("BATTERY", "%d%% %.2fV%s" % (pct, v, " CHG" if chg else ""),
-         ui.GREEN if not low else ui.RED),
-        ("RAM", "%dK free" % (free // 1024), ui.CYAN),
-        ("FLASH", flash, ui.SKY),
-        ("UPTIME", "%dm%02ds" % (up // 60, up % 60), ui.WHITE),
-        ("MCU", "RP2350B 150M", ui.WHITE),
-        ("TEMP", temp, ui.ORANGE),
-    ]
+def _tile_x(i):
+    return TILE_GAP + i * (TILE_W + TILE_GAP)
 
 
-def redraw(page):
-    if not wallpaper.draw(lcd):
-        lcd.fill_screen(ui.BLACK)
-    ui.boxes(lcd, page, ITEMS, NPAGES, wallpaper.available())
+def _tile_hit(px, py):
+    if py < TILE_Y or py > TILE_Y + TILE_H:
+        return None
+    for i in range(len(APPS)):
+        x = _tile_x(i)
+        if x <= px < x + TILE_W:
+            return i
+    return None
+
+
+def redraw():
+    lcd.fill_screen(ui.BLACK)
+    for i, a in enumerate(APPS):
+        x = _tile_x(i)
+        gfx.pframe(x, TILE_Y, TILE_W, TILE_H, 3, a[2])
+        gfx.prect(x + 4, TILE_Y + 4, TILE_W - 8, 34, a[2])
+        gfx.text_c(x + TILE_W // 2, TILE_Y + 13, a[0], ui.BLACK, 3)
+        gfx.text_c(x + TILE_W // 2, TILE_Y + TILE_H // 2 + 14, a[1][:18], ui.WHITE, 1)
     pct, v, chg, low = power.status()
     ui.status_bar(lcd, pct, chg, time_str())
     lcd.swap()
@@ -130,11 +118,10 @@ def redraw(page):
 
 def launch(mod):
     wl.set_backlight_level(config.get("bright"))  # every app starts at the set brightness
-    wallpaper.free()  # release the 110 KB background buffer for the app
+    wallpaper.free()
     try:
         gfx.set_flip(orient.current())
-        app = __import__(mod)
-        app.run(lcd, inp, bat)
+        __import__(mod).run(lcd, inp, bat)
     except Exception as e:
         sys.print_exception(e)
         gfx.init(lcd, orient.current())
@@ -150,7 +137,26 @@ def launch(mod):
     gfx.set_flip(orient.current())
 
 
-def standby():
+def _check_alarm(alarm, fired_min):
+    """Fire the alarm if the current time matches it. Returns updated fired_min."""
+    if not alarm[2]:
+        return -1
+    hh, mi = _hhmm()
+    if hh == alarm[0] and mi == alarm[1] and fired_min != mi:
+        fired_min = mi
+        try:
+            import clockapp
+
+            clockapp._alarm_ring(lcd, inp, alarm)
+        except Exception as e:
+            sys.print_exception(e)
+        redraw()
+    elif mi != alarm[1]:
+        fired_min = -1
+    return fired_min
+
+
+def standby(alarm, fired_min):
     wl.set_backlight_level(12)
     inp.reset()
     last = None
@@ -166,10 +172,26 @@ def standby():
             gfx.text_c(ui.PW // 2, 130, "%d%%%s" % (pct, "  CHARGING" if chg else ""),
                        ui.CYAN if chg else ui.GREY, 2)
             lcd.swap()
+        # the alarm must still ring while the device sits idle in standby
+        if alarm[2]:
+            hh, mi = _hhmm()
+            if hh == alarm[0] and mi == alarm[1] and fired_min != mi:
+                fired_min = mi
+                wl.set_backlight_level(config.get("bright"))
+                try:
+                    import clockapp
+
+                    clockapp._alarm_ring(lcd, inp, alarm)
+                except Exception:
+                    pass
+                return fired_min
+            elif mi != alarm[1]:
+                fired_min = -1
         if ui.get_tap(inp) is not None or orient.motion():
             break
         sleep_ms(120)
     wl.set_backlight_level(config.get("bright"))
+    return fired_min
 
 
 def confirm_power_off():
@@ -188,18 +210,16 @@ def confirm_power_off():
 
 
 def home():
-    page = 0
-    redraw(page)
+    redraw()
     inp.reset()
     now = ticks_ms()
     last_status = now
     last_active = now
     last_motion = now
     last_warn = -999999
-    # baseline charge state (no animation on first boot)
     last_charge = power.status()[2]
     pwr_since = None
-    alarm = _load_alarm()   # checked globally so the alarm fires from any screen
+    alarm = _load_alarm()
     fired_min = -1
     while True:
         now = ticks_ms()
@@ -207,16 +227,15 @@ def home():
         f = orient.current()
         if f != gfx.FLIP:
             gfx.set_flip(f)
-            redraw(page)
+            redraw()
 
-        # power button: hold to shut down
         if power.button_pressed():
             if pwr_since is None:
                 pwr_since = now
             elif ticks_diff(now, pwr_since) > PWR_HOLD_MS:
                 confirm_power_off()
                 pwr_since = None
-                redraw(page)
+                redraw()
                 last_active = now
         else:
             pwr_since = None
@@ -232,53 +251,31 @@ def home():
             pct, v, chg, low = power.status()
             ui.status_bar(lcd, pct, chg, time_str())
             lcd.swap()
-            if chg and not last_charge:  # just plugged in
+            if chg and not last_charge:
                 splash.usb_connect(lcd, "left" if config.get("usbedge") == 0 else "right")
-                redraw(page)
+                redraw()
                 last_active = now
             last_charge = chg
             if low and ticks_diff(now, last_warn) > 60000:
                 last_warn = now
                 ui.low_battery_warn(lcd, pct)
-                redraw(page)
-            # global alarm: fire from any screen, not just the clock app
-            hh, mi = _hhmm()
-            if alarm[2] and hh == alarm[0] and mi == alarm[1] and fired_min != mi:
-                fired_min = mi
-                try:
-                    import clockapp
-
-                    clockapp._alarm_ring(lcd, inp, alarm)
-                except Exception as e:
-                    sys.print_exception(e)
-                redraw(page)
-                last_active = now
-            elif mi != alarm[1]:
-                fired_min = -1
+                redraw()
+            fired_min = _check_alarm(alarm, fired_min)
 
         t = ui.get_tap(inp)
         if t:
             last_active = now
-            px, py = t
-            hit = ui.box_hit(px, py)
-            if hit == "prev" and page > 0:
-                page -= 1
-                redraw(page)
-            elif hit == "next" and page < NPAGES - 1:
-                page += 1
-                redraw(page)
-            elif isinstance(hit, tuple):
-                idx = page * ui.PER_PAGE + hit[1]
-                if idx < len(APPS):
-                    launch(APPS[idx][3])
-                    alarm = _load_alarm()  # pick up any change made in the clock app
-                    ui.flush(inp)
-                    redraw(page)
-                    last_active = ticks_ms()
+            i = _tile_hit(*t)
+            if i is not None:
+                launch(APPS[i][3])
+                alarm = _load_alarm()  # pick up an alarm set in the clock
+                ui.flush(inp)
+                redraw()
+                last_active = ticks_ms()
 
         if ticks_diff(now, last_active) > IDLE_MS:
-            standby()
-            redraw(page)
+            fired_min = standby(alarm, fired_min)
+            redraw()
             last_active = ticks_ms()
 
         sleep_ms(20)
@@ -286,6 +283,10 @@ def home():
 
 def main():
     splash.show(lcd)
+    if wallpaper.draw(lcd):   # show the wallpaper briefly on start, if present
+        lcd.swap()
+        sleep_ms(1500)
+        wallpaper.free()
     home()
 
 

@@ -146,7 +146,7 @@ def run(lcd, inp, bat=None):
             ("SD CARD", "free space", ui.WHITE, ""),
             ("ABOUT", "version + system", ui.VIOLET, ""),
         ]
-        sel = ui.box_pick(lcd, inp, "SETTINGS", items, ui.CYAN, orient_fn=orient.current)
+        sel = ui.pick(lcd, inp, "SETTINGS", items, ui.CYAN, orient_fn=orient.current)
         if sel == -1:
             return
         if sel == 0:

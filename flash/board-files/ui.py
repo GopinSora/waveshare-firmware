@@ -162,43 +162,46 @@ def in_back(px, py):
 
 
 def pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
-    """Paged tappable list. items: (label, sub, color[, rightvalue]).
+    """Clean tappable list: LABEL on the left, value on the right, one big row
+    each (no overlapping sub-text). items: (label, sub_ignored, color[, value]).
     Returns selected index or -1."""
-    npages = max(1, (len(items) + PICK_ROWS - 1) // PICK_ROWS)
+    rows = 5
+    npages = max(1, (len(items) + rows - 1) // rows)
     page = 0
-    row_h = (PH - HDR_H - NAV_H) // PICK_ROWS
+    rh = (PH - HDR_H - NAV_H) // rows
 
     def draw(pressed=-1):
-        prect(0, HDR_H + 2, PW, PH - HDR_H, BLACK)
-        start = page * PICK_ROWS
-        for r in range(PICK_ROWS):
+        prect(0, HDR_H + 2, PW, PH - HDR_H - NAV_H, BLACK)
+        start = page * rows
+        for r in range(rows):
             idx = start + r
             if idx >= len(items):
                 break
             it = items[idx]
-            y = HDR_H + 4 + r * row_h
             color = it[2] if len(it) > 2 else WHITE
+            val = it[3] if len(it) > 3 else ""
+            y = HDR_H + 4 + r * rh
+            ty = y + (rh - 4 - 16) // 2
             if idx == pressed:
-                prect(6, y, PW - 12, row_h - 4, DK)
-            pframe(6, y, PW - 12, row_h - 4, 2, color)
-            prect(6, y, 6, row_h - 4, color)
-            text(24, y + 6, it[0], WHITE, 2)
-            if it[1]:
-                text(24, y + row_h - 16, it[1], GREY, 1)
-            if len(it) > 3 and it[3]:
-                text(PW - text_width(it[3], 2) - 24, y + (row_h - 16) // 2, it[3], color, 2)
-        ny = PH - NAV_H + 5
-        if page > 0:
-            text(10, ny, "< PREV", WHITE, 2)
-        for p in range(npages):
-            prect(PW // 2 - npages * 7 + p * 14, ny + 6, 9, 5, accent if p == page else GREY)
-        if page < npages - 1:
-            text(PW - text_width("NEXT >", 2) - 10, ny, "NEXT >", WHITE, 2)
+                prect(8, y, PW - 16, rh - 4, DK)
+            prect(8, y, 7, rh - 4, color)
+            text(26, ty, it[0], WHITE, 2)
+            if val:
+                text(PW - 18 - text_width(str(val), 2), ty, str(val), color, 2)
+        if npages > 1:
+            ny = PH - NAV_H + 4
+            if page > 0:
+                text(14, ny, "< PREV", accent, 2)
+            for p in range(npages):
+                prect(PW // 2 - npages * 7 + p * 14, ny + 7, 9, 5, accent if p == page else GREY)
+            if page < npages - 1:
+                text(PW - text_width("NEXT >", 2) - 14, ny, "NEXT >", accent, 2)
         header(title, accent)
         lcd.swap()
 
     draw()
     flip = gfx.FLIP
+    inp.reset()
     while True:
         if orient_fn is not None:
             f = orient_fn()
@@ -212,21 +215,52 @@ def pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
             if in_back(px, py):
                 return -1
             ny = PH - NAV_H
-            if py >= ny:
+            if py >= ny and npages > 1:
                 if px < PW // 3 and page > 0:
                     page -= 1
                     draw()
                 elif px > PW * 2 // 3 and page < npages - 1:
                     page += 1
                     draw()
-            elif py > HDR_H:
-                r = (py - (HDR_H + 4)) // row_h
-                idx = page * PICK_ROWS + r
-                if 0 <= r < PICK_ROWS and idx < len(items):
+            elif HDR_H < py < ny:
+                r = (py - (HDR_H + 4)) // rh
+                idx = page * rows + r
+                if 0 <= r < rows and idx < len(items):
                     draw(pressed=idx)
                     sleep_ms(80)
                     return idx
         sleep_ms(20)
+
+
+def submenu(lcd, inp, bat, title, accent, entries):
+    """A list menu that launches a chosen sub-app and returns to the list.
+    entries: (label, sub, color, module_name)."""
+    import gfx
+    import orient
+    import sys
+
+    gfx.init(lcd, orient.current())
+    while True:
+        items = [(e[0], e[1], e[2]) for e in entries]
+        sel = pick(lcd, inp, title, items, accent, orient_fn=orient.current)
+        if sel == -1:
+            return
+        mod = entries[sel][3]
+        try:
+            __import__(mod).run(lcd, inp, bat)
+        except Exception as e:
+            sys.print_exception(e)
+            gfx.init(lcd, orient.current())
+            lcd.fill_screen(BLACK)
+            text(10, 40, "ERROR: " + mod.upper(), RED, 2)
+            text(10, 70, str(e)[:54], WHITE, 1)
+            text(10, 96, "TAP TO RETURN", GREY, 1)
+            lcd.swap()
+            inp.reset()
+            while get_tap(inp) is None:
+                sleep_ms(40)
+        gfx.init(lcd, orient.current())
+        flush(inp)
 
 
 def box_pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
