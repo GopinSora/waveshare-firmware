@@ -8,7 +8,7 @@ _DEFAULTS = {
     "vol": 75,        # music volume 0..100
     "chginv": 0,      # invert charge-status polarity if it reads backwards
     "usbedge": 0,     # which screen edge the USB animation pulses from
-    "h12": 0,         # 0 = 24-hour clock, 1 = 12-hour (AM/PM)
+    "h12": 1,         # 0 = 24-hour clock, 1 = 12-hour (AM/PM) -- default 12h
 }
 _d = dict(_DEFAULTS)
 _loaded = False
