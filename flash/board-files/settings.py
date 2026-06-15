@@ -44,14 +44,82 @@ def _about(lcd, inp):
         sleep_ms(30)
 
 
-def _sd_info(lcd):
+def _human(size):
+    if size >= 1048576:
+        return "%.1fM" % (size / 1048576)
+    if size >= 1024:
+        return "%dK" % (size // 1024)
+    return "%dB" % size
+
+
+def _list_dir(path):
+    """Directory entries as (name, is_dir, size) — folders first, then files."""
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return []
+    dirs = []
+    files = []
+    for n in names:
+        try:
+            st = os.stat(path + "/" + n)
+            if st[0] & 0x4000:
+                dirs.append((n, True, 0))
+            else:
+                files.append((n, False, st[6]))
+        except OSError:
+            files.append((n, False, 0))
+    return sorted(dirs) + sorted(files)
+
+
+def _file_info(lcd, inp, full, size):
+    name = full.rsplit("/", 1)[-1]
+    ext = name.rsplit(".", 1)[-1].upper() if "." in name else "FILE"
+    prect(0, 0, PW, PH, ui.BLACK)
+    text_c(PW // 2, 46, name[:40], ui.WHITE, 2)
+    text_c(PW // 2, 82, "%s    %s" % (ext, _human(size)), ui.SKY, 2)
+    text_c(PW // 2, 130, "TAP TO RETURN", ui.GREY, 1)
+    ui.header("FILE", ui.SKY)
+    lcd.swap()
+    inp.reset()
+    while ui.get_tap(inp) is None:
+        sleep_ms(30)
+
+
+def _sd_browser(lcd, inp):
+    """PC-style file browser for the SD card: tap a folder to open it, a file to
+    see its details, the back arrow to go up (or out at the root)."""
     try:
         import player
 
         player.mount_sd()
-        ui.toast(lcd, "SD: " + _storage_str("/sd"), ui.GREEN, 1400)
     except Exception:
-        ui.toast(lcd, "NO SD CARD", ui.RED, 1400)
+        ui.toast(lcd, "NO SD CARD", ui.RED, 1500)
+        return
+    path = "/sd"
+    while True:
+        rows = _list_dir(path)
+        items = []
+        for name, is_dir, size in rows:
+            if is_dir:
+                items.append((name + "/", "", ui.YELLOW, "DIR"))
+            else:
+                items.append((name, "", ui.WHITE, _human(size)))
+        if not items:
+            items = [("(empty folder)", "", ui.GREY, "")]
+            rows = []
+        title = ("SD:" + (path[3:] or "/"))[:30]
+        sel = ui.pick(lcd, inp, title, items, ui.SKY)
+        if sel == -1:
+            if path == "/sd":
+                return
+            path = path.rsplit("/", 1)[0] or "/sd"
+        elif sel < len(rows):
+            name, is_dir, size = rows[sel]
+            if is_dir:
+                path = path + "/" + name
+            else:
+                _file_info(lcd, inp, path + "/" + name, size)
 
 
 def _rtc():
@@ -144,10 +212,10 @@ def run(lcd, inp, bat=None):
             ("MUSIC VOL", "default volume", ui.GREEN, "%d%%" % config.get("vol")),
             ("CALIBRATE TILT", "fix auto-rotate", ui.CYAN, ""),
             ("CHARGE FIX", "if charge icon wrong", ui.RED, "INV" if config.get("chginv") else "OK"),
-            ("SD CARD", "free space", ui.WHITE, ""),
+            ("SD CARD", "browse files", ui.WHITE, ""),
             ("ABOUT", "version + system", ui.VIOLET, ""),
         ]
-        sel = ui.pick(lcd, inp, "SETTINGS", items, ui.CYAN, orient_fn=orient.current)
+        sel = ui.box_pick(lcd, inp, "SETTINGS", items, ui.CYAN, orient_fn=orient.current)
         if sel == -1:
             return
         if sel == 0:
@@ -173,7 +241,7 @@ def run(lcd, inp, bat=None):
             config.set("chginv", 0 if config.get("chginv") else 1)
             ui.toast(lcd, "CHARGE POLARITY FLIPPED", ui.RED, 1200)
         elif sel == 8:
-            _sd_info(lcd)
+            _sd_browser(lcd, inp)
         elif sel == 9:
             _about(lcd, inp)
 

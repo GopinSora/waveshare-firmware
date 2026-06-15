@@ -29,23 +29,28 @@ BOX_Y = STATUS_H + 4
 BOX_H = PH - STATUS_H - NAV_H - 8
 
 
-_last_tap_ms = 0
+_tap_armed = False
+_tap_seen = 0
 
 
-def get_tap(inp, debounce=320):
-    """Return landscape (px,py) of a new finger-down, else None.
-    Globally debounced: the touch controller pulses its IRQ several times
-    while a finger is held, so without this one press = many taps (which made
-    NEXT jump pages and stray boxes open)."""
-    global _last_tap_ms
+def get_tap(inp, debounce=200):
+    """Release-based single tap: returns landscape (px,py) ONCE per finger
+    press, then nothing until the finger lifts for `debounce` ms. The touch
+    controller fires several IRQ pulses per press, so a plain read counted one
+    press as many taps (volume jumps, NEXT skipping pages, stray mis-taps).
+    This makes one press = exactly one tap, immune to the bursts and to a held
+    finger."""
+    global _tap_armed, _tap_seen
+    now = ticks_ms()
     tx, ty = inp.point
     if tx or ty:
         inp.reset()
-        now = ticks_ms()
-        if ticks_diff(now, _last_tap_ms) < debounce:
-            return None
-        _last_tap_ms = now
-        return gfx.touch_phys(tx, ty)
+        _tap_seen = now
+        if _tap_armed:
+            _tap_armed = False
+            return gfx.touch_phys(tx, ty)
+    elif not _tap_armed and ticks_diff(now, _tap_seen) > debounce:
+        _tap_armed = True
     return None
 
 
