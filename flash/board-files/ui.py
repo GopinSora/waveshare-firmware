@@ -1,0 +1,334 @@
+# ui.py — shell widgets using the IRQ touch (Touch.point), which fires
+# reliably on every finger-down. Box grid + Next/Prev paging, no flick-scroll.
+from time import sleep_ms, ticks_ms, ticks_diff
+import waveshare_lcd as wl
+import gfx
+from gfx import prect, pframe, text, text_c, text_width, PW, PH
+
+BLACK = wl.COLOR_BLACK
+WHITE = wl.COLOR_WHITE
+CYAN = wl.COLOR_CYAN
+GREY = wl.COLOR_DARKGREY
+DK = 0x18C3
+GREEN = wl.COLOR_GREEN
+YELLOW = wl.COLOR_YELLOW
+RED = wl.COLOR_RED
+SKY = wl.COLOR_SKYBLUE
+VIOLET = wl.COLOR_VIOLET
+ORANGE = wl.COLOR_ORANGE
+
+STATUS_H = 24
+NAV_H = 24
+HDR_H = 28
+PER_PAGE = 4
+PICK_ROWS = 4
+BOX_MX = 8
+BOX_GAP = 8
+BOX_W = (PW - BOX_MX * 2 - BOX_GAP * (PER_PAGE - 1)) // PER_PAGE
+BOX_Y = STATUS_H + 4
+BOX_H = PH - STATUS_H - NAV_H - 8
+
+
+_last_tap_ms = 0
+
+
+def get_tap(inp, debounce=320):
+    """Return landscape (px,py) of a new finger-down, else None.
+    Globally debounced: the touch controller pulses its IRQ several times
+    while a finger is held, so without this one press = many taps (which made
+    NEXT jump pages and stray boxes open)."""
+    global _last_tap_ms
+    tx, ty = inp.point
+    if tx or ty:
+        inp.reset()
+        now = ticks_ms()
+        if ticks_diff(now, _last_tap_ms) < debounce:
+            return None
+        _last_tap_ms = now
+        return gfx.touch_phys(tx, ty)
+    return None
+
+
+def flush(inp, ms=220):
+    """Swallow any pending/bouncing touch so it can't trigger the next screen
+    (prevents 'opening the wrong option' right after returning from one)."""
+    inp.reset()
+    t0 = ticks_ms()
+    while ticks_diff(ticks_ms(), t0) < ms:
+        tx, ty = inp.point
+        if tx or ty:
+            inp.reset()
+            t0 = ticks_ms()
+        sleep_ms(20)
+
+
+def box_x(i):
+    return BOX_MX + i * (BOX_W + BOX_GAP)
+
+
+# ---------- status bar ----------
+
+def _batt_icon(px, py, pct, charging):
+    col = GREEN if pct >= 40 else (YELLOW if pct >= 15 else RED)
+    if charging:
+        col = CYAN
+    pframe(px, py, 26, 13, 1, GREY)
+    prect(px + 26, py + 3, 2, 7, GREY)
+    fw = max(1, 22 * pct // 100)
+    prect(px + 2, py + 2, fw, 9, col)
+    if charging:
+        prect(px + 11, py + 1, 3, 6, BLACK)
+        prect(px + 12, py + 6, 3, 6, BLACK)
+
+
+def status_bar(lcd, pct, charging, tstr, title="SORA DESK"):
+    prect(0, 0, PW, STATUS_H, DK)
+    prect(0, STATUS_H, PW, 1, GREY)
+    text(8, 8, tstr, WHITE, 1)
+    text_c(PW // 2, 8, title, CYAN, 1)
+    text(PW - 84, 8, "%d%%" % pct, WHITE, 1)
+    _batt_icon(PW - 38, 6, pct, charging)
+    prect(PW // 2 - 18, STATUS_H - 2, 36, 2, GREY)  # pull-tab hint
+
+
+# ---------- box grid ----------
+
+def boxes(lcd, page, items, npages):
+    prect(0, STATUS_H + 1, PW, PH - STATUS_H - 1, BLACK)
+    start = page * PER_PAGE
+    for i in range(PER_PAGE):
+        idx = start + i
+        if idx >= len(items):
+            break
+        label, sub, color = items[idx][0], items[idx][1], items[idx][2]
+        x = box_x(i)
+        pframe(x, BOX_Y, BOX_W, BOX_H, 3, color)
+        prect(x + 3, BOX_Y + 3, BOX_W - 6, 24, color)
+        text_c(x + BOX_W // 2, BOX_Y + 8, label, BLACK, 2)
+        text_c(x + BOX_W // 2, BOX_Y + 48, sub[:16], WHITE, 1)
+        if len(sub) > 16:
+            text_c(x + BOX_W // 2, BOX_Y + 62, sub[16:30], GREY, 1)
+    ny = PH - NAV_H + 5
+    if page > 0:
+        text(10, ny, "< PREV", WHITE, 2)
+    for p in range(npages):
+        prect(PW // 2 - npages * 7 + p * 14, ny + 6, 9, 5, CYAN if p == page else GREY)
+    if page < npages - 1:
+        text(PW - text_width("NEXT >", 2) - 10, ny, "NEXT >", WHITE, 2)
+
+
+def box_hit(px, py):
+    if py < STATUS_H + 2:
+        return "status"
+    ny = PH - NAV_H
+    if py >= ny:
+        if px < PW // 3:
+            return "prev"
+        if px > PW * 2 // 3:
+            return "next"
+        return None
+    if BOX_Y <= py < ny:
+        for i in range(PER_PAGE):
+            x = box_x(i)
+            if x <= px < x + BOX_W:
+                return ("box", i)
+    return None
+
+
+# ---------- sub-screens ----------
+
+def header(title, accent=CYAN, right=None):
+    prect(0, 0, PW, HDR_H, DK)
+    prect(0, HDR_H, PW, 2, accent)
+    text(10, 7, "<", WHITE, 2)
+    text(34, 8, title, accent, 2)
+    if right:
+        text(PW - text_width(right, 1) - 8, 11, right, GREY, 1)
+
+
+def in_back(px, py):
+    return px < 64 and py < HDR_H + 8
+
+
+def pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
+    """Paged tappable list. items: (label, sub, color[, rightvalue]).
+    Returns selected index or -1."""
+    npages = max(1, (len(items) + PICK_ROWS - 1) // PICK_ROWS)
+    page = 0
+    row_h = (PH - HDR_H - NAV_H) // PICK_ROWS
+
+    def draw(pressed=-1):
+        prect(0, HDR_H + 2, PW, PH - HDR_H, BLACK)
+        start = page * PICK_ROWS
+        for r in range(PICK_ROWS):
+            idx = start + r
+            if idx >= len(items):
+                break
+            it = items[idx]
+            y = HDR_H + 4 + r * row_h
+            color = it[2] if len(it) > 2 else WHITE
+            if idx == pressed:
+                prect(6, y, PW - 12, row_h - 4, DK)
+            pframe(6, y, PW - 12, row_h - 4, 2, color)
+            prect(6, y, 6, row_h - 4, color)
+            text(24, y + 6, it[0], WHITE, 2)
+            if it[1]:
+                text(24, y + row_h - 16, it[1], GREY, 1)
+            if len(it) > 3 and it[3]:
+                text(PW - text_width(it[3], 2) - 24, y + (row_h - 16) // 2, it[3], color, 2)
+        ny = PH - NAV_H + 5
+        if page > 0:
+            text(10, ny, "< PREV", WHITE, 2)
+        for p in range(npages):
+            prect(PW // 2 - npages * 7 + p * 14, ny + 6, 9, 5, accent if p == page else GREY)
+        if page < npages - 1:
+            text(PW - text_width("NEXT >", 2) - 10, ny, "NEXT >", WHITE, 2)
+        header(title, accent)
+        lcd.swap()
+
+    draw()
+    flip = gfx.FLIP
+    while True:
+        if orient_fn is not None:
+            f = orient_fn()
+            if f != flip:
+                flip = f
+                gfx.set_flip(f)
+                draw()
+        t = get_tap(inp)
+        if t:
+            px, py = t
+            if in_back(px, py):
+                return -1
+            ny = PH - NAV_H
+            if py >= ny:
+                if px < PW // 3 and page > 0:
+                    page -= 1
+                    draw()
+                elif px > PW * 2 // 3 and page < npages - 1:
+                    page += 1
+                    draw()
+            elif py > HDR_H:
+                r = (py - (HDR_H + 4)) // row_h
+                idx = page * PICK_ROWS + r
+                if 0 <= r < PICK_ROWS and idx < len(items):
+                    draw(pressed=idx)
+                    sleep_ms(80)
+                    return idx
+        sleep_ms(20)
+
+
+def slider_row(lcd, inp, label, value, vmin, vmax, step, accent=CYAN):
+    v = value
+
+    def draw():
+        prect(0, HDR_H + 2, PW, PH - HDR_H, BLACK)
+        text_c(PW // 2, 48, label, WHITE, 2)
+        bx, bw = 60, PW - 120
+        prect(bx, 92, bw, 12, DK)
+        prect(bx, 92, bw * (v - vmin) // (vmax - vmin), 12, accent)
+        text_c(PW // 2, 116, str(v), accent, 3)
+        text_c(PW // 4, 150, "TAP  -", GREY, 1)
+        text_c(PW * 3 // 4, 150, "+  TAP", GREY, 1)
+        header(label, accent)
+        lcd.swap()
+
+    draw()
+    while True:
+        t = get_tap(inp)
+        if t:
+            px, py = t
+            if in_back(px, py):
+                return v
+            v = max(vmin, v - step) if px < PW // 2 else min(vmax, v + step)
+            draw()
+        sleep_ms(20)
+
+
+def shade(lcd, inp, specs):
+    """Drop-down system panel. specs: list of (label, value, color)."""
+    for s in range(0, PH + 1, 48):
+        prect(0, 0, PW, s, DK)
+        prect(0, s, PW, 2, CYAN)
+        lcd.swap()
+        sleep_ms(4)
+
+    import config
+
+    bright = config.get("bright")
+
+    def draw():
+        prect(0, 0, PW, PH, DK)
+        text(12, 8, "SYSTEM", CYAN, 2)
+        text(PW - text_width("TAP TO CLOSE", 1) - 10, 12, "TAP TO CLOSE", GREY, 1)
+        prect(0, 30, PW, 1, GREY)
+        cols = (12, 224, 436)
+        for i, (k, v, c) in enumerate(specs):
+            cx = cols[i % 3]
+            cy = 40 + (i // 3) * 30
+            text(cx, cy, k, GREY, 1)
+            text(cx, cy + 11, v, c, 2)
+        text(12, PH - 40, "BRIGHTNESS  (tap bar)", GREY, 1)
+        bw = PW - 24
+        prect(12, PH - 26, bw, 12, BLACK)
+        pframe(12, PH - 26, bw, 12, 1, GREY)
+        prect(12, PH - 26, bw * bright // 100, 12, CYAN)
+        lcd.swap()
+
+    draw()
+    while True:
+        t = get_tap(inp)
+        if t:
+            px, py = t
+            if py > PH - 34:
+                bright = max(10, min(100, (px - 12) * 100 // (PW - 24)))
+                config.set("bright", bright)
+                wl.set_backlight_level(bright)
+                draw()
+            else:
+                break
+        sleep_ms(20)
+    for s in range(PH, -1, -48):
+        prect(0, s, PW, PH - s, BLACK)
+        lcd.swap()
+        sleep_ms(3)
+
+
+def charging_anim(lcd, pct):
+    for f in range(0, 16):
+        lcd.fill_screen(BLACK)
+        bx, by, bw, bh = PW // 2 - 70, 48, 140, 64
+        pframe(bx, by, bw, bh, 4, WHITE)
+        prect(bx + bw, by + 20, 8, 24, WHITE)
+        fill = min(bw - 12, (bw - 12) * min(100, pct + f * 3) // 100)
+        prect(bx + 6, by + 6, fill, bh - 12, GREEN)
+        prect(PW // 2 - 4, by + 12, 8, 22, BLACK)
+        prect(PW // 2 - 2, by + 30, 10, 22, BLACK)
+        text_c(PW // 2, 124, "CHARGING  %d%%" % pct, CYAN, 2)
+        lcd.swap()
+        sleep_ms(45)
+    sleep_ms(350)
+
+
+def low_battery_warn(lcd, pct):
+    for _ in range(3):
+        lcd.fill_screen(RED)
+        text_c(PW // 2, 48, "LOW BATTERY", WHITE, 3)
+        text_c(PW // 2, 96, "%d%% - PLEASE CHARGE" % pct, WHITE, 2)
+        lcd.swap()
+        sleep_ms(320)
+        lcd.fill_screen(BLACK)
+        text_c(PW // 2, 48, "LOW BATTERY", RED, 3)
+        text_c(PW // 2, 96, "%d%% - PLEASE CHARGE" % pct, WHITE, 2)
+        lcd.swap()
+        sleep_ms(320)
+
+
+def toast(lcd, msg, color=WHITE, ms=1200):
+    w = text_width(msg, 2) + 40
+    x = (PW - w) // 2
+    prect(x, PH // 2 - 22, w, 44, DK)
+    pframe(x, PH // 2 - 22, w, 44, 2, color)
+    text_c(PW // 2, PH // 2 - 8, msg, color, 2)
+    lcd.swap()
+    sleep_ms(ms)

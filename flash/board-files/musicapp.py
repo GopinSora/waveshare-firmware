@@ -1,0 +1,442 @@
+# musicapp.py — music player with track list and live visualizer.
+# Plays MP3 (via the waveshare_mp3 / minimp3 C module) and 16-bit WAV
+# from the SD card root or /music.
+#
+# Track list:  tap a row to play, arrows to scroll, top-left X = menu.
+# Now playing: top-left X = back to list, top strip = volume - / +,
+#              bottom thirds = prev / pause / next.
+from time import sleep_ms, ticks_ms, ticks_diff
+import os
+from machine import I2S, Pin
+import waveshare_lcd as wl
+import gfx
+from gfx import prect, pframe, text, text_width, touch_phys, PW, PH
+from es8311 import ES8311
+import player  # reuse mount_sd() and parse_wav()
+
+BLACK = wl.COLOR_BLACK
+WHITE = wl.COLOR_WHITE
+CYAN = wl.COLOR_CYAN
+GREY = wl.COLOR_DARKGREY
+YELLOW = wl.COLOR_YELLOW
+GREEN = wl.COLOR_GREEN
+RED = wl.COLOR_RED
+SKY = wl.COLOR_SKYBLUE
+
+ROWS_PER_PAGE = 5
+ROW_H = 24
+LIST_Y = 40
+
+VBARS = 16
+VBAR_W = 28
+VBAR_GAP = 10
+VIZ_X = (PW - VBARS * (VBAR_W + VBAR_GAP) + VBAR_GAP) // 2
+VIZ_Y = 52
+VIZ_H = 64
+
+
+def find_tracks():
+    tracks = []
+    for d in ("/sd", "/sd/music", "/sd/Music", "/sd/MUSIC"):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            low = n.lower()
+            if low.endswith(".wav") or low.endswith(".mp3"):
+                tracks.append(d + "/" + n)
+    return sorted(tracks)
+
+
+def _msg(lcd, lines, color=WHITE):
+    lcd.fill_screen(BLACK)
+    y = (PH - len(lines) * 26) // 2
+    for s in lines:
+        text((PW - text_width(s, 2)) // 2, y, s, color, 2)
+        y += 26
+    text((PW - text_width("TAP TO GO BACK", 1)) // 2, PH - 12, "TAP TO GO BACK", GREY, 1)
+    lcd.swap()
+
+
+def _wait_tap(inp):
+    inp.reset()
+    while True:
+        tx, ty = inp.point
+        if tx or ty:
+            inp.reset()
+            return
+        sleep_ms(50)
+
+
+def _draw_list(lcd, tracks, page, sel_flash=-1):
+    lcd.fill_screen(BLACK)
+    text(8, 8, "X", GREY, 2)
+    title = "MUSIC  (%d SONGS)" % len(tracks)
+    text(40, 8, title, CYAN, 2)
+    pages = (len(tracks) + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE
+    if pages > 1:
+        pg = "%d/%d" % (page + 1, pages)
+        text(PW - 120 - text_width(pg, 1), 12, pg, GREY, 1)
+        text(PW - 100, 4, "^", WHITE, 3)
+        text(PW - 48, 4, "v", WHITE, 3)
+    start = page * ROWS_PER_PAGE
+    y = LIST_Y
+    for i in range(start, min(start + ROWS_PER_PAGE, len(tracks))):
+        name = tracks[i].rsplit("/", 1)[-1]
+        if len(name) > 44:
+            name = name[:43] + "~"
+        kind = "MP3" if name.lower().endswith(".mp3") else "WAV"
+        color = SKY if i == sel_flash else WHITE
+        text(16, y + 4, name.rsplit(".", 1)[0].upper(), color, 2)
+        text(PW - 50, y + 8, kind, GREY, 1)
+        prect(8, y + ROW_H - 2, PW - 16, 1, GREY)
+        y += ROW_H
+    lcd.swap()
+
+
+def _track_list_screen(lcd, inp, tracks):
+    """Returns track index to play, or -1 to exit."""
+    page = 0
+    pages = (len(tracks) + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE
+    _draw_list(lcd, tracks, page)
+    last_tap = ticks_ms()
+    inp.reset()
+    while True:
+        tx, ty = inp.point
+        if (tx or ty) and ticks_diff(ticks_ms(), last_tap) > 280:
+            last_tap = ticks_ms()
+            inp.reset()
+            px, py = touch_phys(tx, ty)
+            if px < 60 and py < 36:
+                return -1
+            if py < 36 and px > PW - 130 and pages > 1:
+                if px < PW - 64:
+                    page = (page - 1) % pages
+                else:
+                    page = (page + 1) % pages
+                _draw_list(lcd, tracks, page)
+                continue
+            if py >= LIST_Y:
+                row = (py - LIST_Y) // ROW_H
+                idx = page * ROWS_PER_PAGE + row
+                if 0 <= row < ROWS_PER_PAGE and idx < len(tracks):
+                    _draw_list(lcd, tracks, page, sel_flash=idx)
+                    return idx
+        sleep_ms(40)
+
+
+def _draw_np_static(lcd, name, idx, total, kind, vol):
+    lcd.fill_screen(BLACK)
+    text(8, 6, "X", GREY, 2)
+    if len(name) > 40:
+        name = name[:39] + "~"
+    text(40, 8, name.upper(), WHITE, 2)
+    info = "%d/%d %s" % (idx + 1, total, kind)
+    text(PW - 10 - text_width(info, 1), 12, info, GREY, 1)
+    _draw_vol(vol)
+
+
+def _draw_vol(vol):
+    prect(40, 30, 560, 8, BLACK)
+    text(40, 30, "-", GREY, 1)
+    prect(60, 33, 520, 2, GREY)
+    prect(60, 31, 520 * vol // 100, 6, CYAN)
+    text(586, 30, "+", GREY, 1)
+
+
+def _draw_viz(bars):
+    prect(VIZ_X - 4, VIZ_Y, VBARS * (VBAR_W + VBAR_GAP), VIZ_H, BLACK)
+    x = VIZ_X
+    for h in bars:
+        if h > 2:
+            c = CYAN if h < VIZ_H * 3 // 4 else YELLOW
+            prect(x, VIZ_Y + VIZ_H - h, VBAR_W, h, c)
+        prect(x, VIZ_Y + VIZ_H - 2, VBAR_W, 2, GREY)
+        x += VBAR_W + VBAR_GAP
+    return True
+
+
+def _draw_progress(lcd, sec, frac, paused):
+    prect(12, 126, 200, 16, BLACK)
+    text(12, 128, "%d:%02d" % (sec // 60, sec % 60), WHITE, 2)
+    if paused:
+        text(260, 128, "PAUSED", YELLOW, 2)
+    prect(12, 150, PW - 24, 8, GREY)
+    if frac > 0:
+        prect(12, 150, int((PW - 24) * frac), 8, CYAN)
+    text(60, 162, "PREV", GREY, 1)
+    text(290, 162, "PAUSE", GREY, 1)
+    text(540, 162, "NEXT", GREY, 1)
+
+
+class _Viz:
+    def __init__(self):
+        self.bars = [0] * VBARS
+
+    def feed(self, pcm_mv, nbytes):
+        # cheap pseudo-spectrum: sample |amplitude| at VBARS points in the chunk
+        if nbytes < VBARS * 4:
+            return
+        step = (nbytes // 2 // VBARS) & ~1
+        bars = self.bars
+        for i in range(VBARS):
+            o = (i * step) * 2
+            v = pcm_mv[o] | (pcm_mv[o + 1] << 8)
+            if v >= 32768:
+                v -= 65536
+            if v < 0:
+                v = -v
+            h = v * VIZ_H >> 14  # scale: 16384 -> full bar
+            if h > VIZ_H:
+                h = VIZ_H
+            old = bars[i] - 6  # decay
+            bars[i] = h if h > old else (old if old > 0 else 0)
+
+
+def _zone_np(px, py):
+    if py < 44:
+        if px < 60:
+            return "back"
+        return "vol-" if px < PW // 2 else "vol+"
+    if py > 120:
+        if px < PW // 3:
+            return "prev"
+        if px < 2 * PW // 3:
+            return "pause"
+        return "next"
+    return None
+
+
+class _Stream:
+    """Unified WAV/MP3 PCM source: returns (pcm_memoryview, nbytes, rate, ch)."""
+
+    def __init__(self, path):
+        self.f = open(path, "rb")
+        self.is_mp3 = path.lower().endswith(".mp3")
+        self.size = os.stat(path)[6]
+        self.pos = 0
+        if self.is_mp3:
+            import waveshare_mp3 as m
+
+            self.m = m
+            m.init()
+            self.inbuf = bytearray(16384)
+            self.inmv = memoryview(self.inbuf)
+            self.inlen = 0
+            self.off = 0
+            self.pcm = bytearray(m.MAX_PCM_BYTES)
+            self.pcmmv = memoryview(self.pcm)
+            self.rate = 0
+            self.ch = 0
+            # decode until first real frame to learn rate/channels
+            for _ in range(64):
+                n, r, c = self._next_frame()
+                if n:
+                    self.first = n
+                    self.rate = r
+                    self.ch = c
+                    return
+            raise ValueError("no MP3 audio found")
+        else:
+            rate, bits, ch, off, dsize = player.parse_wav(self.f)
+            if bits != 16:
+                raise ValueError("%d-bit WAV (need 16)" % bits)
+            self.rate = rate
+            self.ch = ch
+            self.dleft = dsize
+            self.pcm = bytearray(4096)
+            self.pcmmv = memoryview(self.pcm)
+            self.first = 0
+
+    def _refill(self):
+        rem = self.inlen - self.off
+        if rem > 0:
+            self.inmv[0:rem] = self.inmv[self.off : self.inlen]
+        self.inlen = rem
+        self.off = 0
+        n = self.f.readinto(self.inmv[self.inlen :])
+        if n:
+            self.inlen += n
+            self.pos += n
+        return n
+
+    def _next_frame(self):
+        # returns (nbytes, rate, ch) of decoded PCM in self.pcm
+        for _ in range(8):
+            if self.inlen - self.off < 1600 and self._refill() is None and self.inlen == self.off:
+                return 0, 0, 0
+            consumed, samples, hz, ch = self.m.decode(self.inmv[: self.inlen], self.off, self.pcm)
+            if consumed == 0:
+                if self._refill() in (0, None) and self.inlen - self.off < 4:
+                    return 0, 0, 0
+                continue
+            self.off += consumed
+            if samples > 0:
+                return samples * ch * 2, hz, ch
+        return 0, 0, 0
+
+    def read_pcm(self):
+        """Returns nbytes of fresh PCM in self.pcmmv (0 = end of track)."""
+        if self.is_mp3:
+            if self.first:
+                n = self.first
+                self.first = 0
+                return n
+            n, _, _ = self._next_frame()
+            return n
+        if self.dleft <= 0:
+            return 0
+        n = self.f.readinto(self.pcmmv[: min(4096, self.dleft)])
+        if not n:
+            return 0
+        self.dleft -= n
+        self.pos += n
+        return n
+
+    def frac(self):
+        return self.pos / self.size if self.size else 0
+
+    def close(self):
+        self.f.close()
+
+
+def _play(lcd, inp, codec, tracks, idx):
+    """Returns 'next' | 'prev' | 'back' | 'done'."""
+    path = tracks[idx]
+    name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    kind = "MP3" if path.lower().endswith(".mp3") else "WAV"
+    try:
+        st = _Stream(path)
+        if st.rate not in codec.RATES:
+            raise ValueError("%dHz not supported" % st.rate)
+        if st.ch not in (1, 2):
+            raise ValueError("%d channels" % st.ch)
+    except (ValueError, OSError) as e:
+        _msg(lcd, [name.upper(), "SKIPPED: " + str(e)], YELLOW)
+        sleep_ms(1600)
+        return "next"
+
+    _draw_np_static(lcd, name, idx, len(tracks), "%s %dK" % (kind, st.rate // 1000), codec.volume)
+    _draw_progress(lcd, 0, 0, False)
+    lcd.swap()
+
+    i2s = I2S(
+        0,
+        sck=Pin(4),
+        ws=Pin(5),
+        sd=Pin(1),
+        mode=I2S.TX,
+        bits=16,
+        format=I2S.STEREO if st.ch == 2 else I2S.MONO,
+        rate=st.rate,
+        ibuf=20480,
+    )
+    codec.start(st.rate)
+    codec.mute(False)
+    codec.amp_on()
+
+    viz = _Viz()
+    byte_rate = st.rate * st.ch * 2
+    played = 0
+    paused = False
+    result = "done"
+    last_tap = ticks_ms()
+    last_viz = ticks_ms()
+    last_sec = -1
+    inp.reset()
+
+    try:
+        while True:
+            now = ticks_ms()
+            tx, ty = inp.point
+            if (tx or ty) and ticks_diff(now, last_tap) > 280:
+                last_tap = now
+                inp.reset()
+                z = _zone_np(*touch_phys(tx, ty))
+                if z == "back":
+                    result = "back"
+                    break
+                elif z == "prev":
+                    result = "prev"
+                    break
+                elif z == "next":
+                    result = "next"
+                    break
+                elif z == "pause":
+                    paused = not paused
+                    codec.mute(paused)
+                    _draw_progress(lcd, played // byte_rate, st.frac(), paused)
+                    lcd.swap()
+                elif z == "vol-":
+                    codec.set_volume(codec.volume - 10)
+                    _draw_vol(codec.volume)
+                    lcd.swap()
+                elif z == "vol+":
+                    codec.set_volume(codec.volume + 10)
+                    _draw_vol(codec.volume)
+                    lcd.swap()
+
+            if paused:
+                sleep_ms(40)
+                continue
+
+            n = st.read_pcm()
+            if n == 0:
+                break
+            i2s.write(st.pcmmv[:n])
+            played += n
+            viz.feed(st.pcmmv, n)
+
+            if ticks_diff(now, last_viz) > 90:
+                last_viz = now
+                _draw_viz(viz.bars)
+                sec = played // byte_rate
+                if sec != last_sec:
+                    last_sec = sec
+                    _draw_progress(lcd, sec, st.frac(), paused)
+                lcd.swap()
+    finally:
+        codec.mute(True)
+        i2s.deinit()
+        st.close()
+    return result
+
+
+def run(lcd, inp, bat=None):
+    gfx.init(lcd, gfx.FLIP)
+
+    try:
+        codec = ES8311()
+    except OSError as e:
+        _msg(lcd, ["AUDIO CODEC ERROR", str(e)], RED)
+        _wait_tap(inp)
+        return
+
+    try:
+        player.mount_sd()
+    except OSError:
+        _msg(lcd, ["NO SD CARD", "INSERT CARD AND RETRY"], RED)
+        _wait_tap(inp)
+        return
+
+    tracks = find_tracks()
+    if not tracks:
+        _msg(lcd, ["NO MUSIC FOUND", "PUT MP3 OR WAV FILES ON THE SD CARD"], YELLOW)
+        _wait_tap(inp)
+        return
+
+    while True:
+        idx = _track_list_screen(lcd, inp, tracks)
+        if idx < 0:
+            break
+        while True:
+            r = _play(lcd, inp, codec, tracks, idx)
+            if r == "back":
+                break
+            elif r == "prev":
+                idx = (idx - 1) % len(tracks)
+            else:  # next / done
+                idx = (idx + 1) % len(tracks)
+
+    codec.stop()

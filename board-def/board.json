@@ -1,0 +1,21 @@
+{
+    "deploy": [
+        "../deploy.md"
+    ],
+    "docs": "",
+    "features": [
+        "Dual-core",
+        "3.49inch Touch LCD",
+        "IMU",
+        "RTC",
+        "Audio codec",
+        "microSD",
+        "USB-C"
+    ],
+    "images": [],
+    "mcu": "rp2350",
+    "product": "RP2350-Touch-LCD-3.49",
+    "thumbnail": "",
+    "url": "https://www.waveshare.com/rp2350-touch-lcd-3.49.htm",
+    "vendor": "Waveshare"
+}
