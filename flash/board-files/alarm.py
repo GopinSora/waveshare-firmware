@@ -67,42 +67,87 @@ def _check(_t):
 
 
 def _ring(_a):
-    # Runs in the foreground (scheduled). Blocks the current app until dismissed
-    # or 60 s pass. Self-contained visual flash; chime is best-effort (skipped if
-    # the audio codec is busy, e.g. mid-song).
+    # Runs in the foreground (scheduled). Blocks the current app until the STOP
+    # button is tapped (or 2 min). Sets up its own beep tone; if the audio is
+    # busy (mid-song) the I2S init fails and it stays visual-only, leaving the
+    # music untouched. Touch is polled all through the beeps so STOP is instant.
     global _ringing
     if _ringing or _lcd is None:
         return
     _ringing = True
+    i2s = None
+    codec = None
     try:
         import gfx
         from time import sleep_ms, ticks_ms, ticks_diff
+        import config
 
+        if config.get("h12"):
+            _h = _ah % 12
+            tstr = "%d:%02d %s" % (12 if _h == 0 else _h, _am, "PM" if _ah >= 12 else "AM")
+        else:
+            tstr = "%02d:%02d" % (_ah, _am)
+
+        tone = silence = None
         try:
-            from clockapp import _chime
+            import struct
+            import math
+            from machine import I2S, Pin
+
+            i2s = I2S(0, sck=Pin(4), ws=Pin(5), sd=Pin(1), mode=I2S.TX,
+                      bits=16, format=I2S.MONO, rate=22050, ibuf=8192)
+            from es8311 import ES8311
+
+            codec = ES8311()
+            codec.start(22050)
+            codec.set_volume(95)
+            codec.mute(False)
+            codec.amp_on()
+            ncyc = 25  # ~880 Hz
+            b = bytearray()
+            for i in range(ncyc):
+                b += struct.pack("<h", int(14000 * math.sin(2 * math.pi * i / ncyc)))
+            tone = bytes(b) * (4000 // (ncyc * 2))
+            silence = bytes(len(tone))
         except Exception:
-            _chime = None
+            i2s = None
+
         _inp.reset()
-        on = True
         t0 = ticks_ms()
+        frame = 0
         while True:
-            _lcd.fill_screen(RED if on else BLACK)
-            gfx.text_c(gfx.PW // 2, 48, "ALARM  %02d:%02d" % (_ah, _am), WHITE if on else RED, 4)
-            gfx.text_c(gfx.PW // 2, 118, "TAP TO DISMISS", WHITE if on else GREY, 2)
+            on = (frame & 1) == 0
+            _lcd.fill_screen(RED if on else 0x5800)
+            gfx.text_c(gfx.PW // 2, 14, "ALARM", WHITE, 4)
+            gfx.text_c(gfx.PW // 2, 58, tstr, WHITE, 5)
+            gfx.prect(gfx.PW // 2 - 130, 126, 260, 40, WHITE)
+            gfx.text_c(gfx.PW // 2, 136, "TAP TO STOP", RED, 3)
             _lcd.swap()
-            if _chime:
-                try:
-                    _chime(times=2, freq=1400)
-                except Exception:
-                    pass
-            on = not on
-            for _ in range(8):
+            frame += 1
+            for k in range(8):  # one beep-beep cycle while polling touch
+                if i2s:
+                    try:
+                        i2s.write(tone if (k % 4) < 2 else silence)
+                    except Exception:
+                        pass
+                else:
+                    sleep_ms(45)
                 tx, ty = _inp.point
                 if tx or ty:
                     _inp.reset()
                     return
-                sleep_ms(60)
-            if ticks_diff(ticks_ms(), t0) > 60000:
+            if ticks_diff(ticks_ms(), t0) > 120000:
                 return
     finally:
+        try:
+            if i2s:
+                i2s.deinit()
+        except Exception:
+            pass
+        try:
+            if codec:
+                codec.mute(True)
+                codec.amp_off()
+        except Exception:
+            pass
         _ringing = False

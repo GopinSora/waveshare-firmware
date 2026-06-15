@@ -1,6 +1,6 @@
 # macropad.py — USB macro pad: the board becomes a real keyboard + media keys.
-# 8 touch buttons send shortcuts to the PC. Exit reboots the board (restores
-# plain USB mode). REPL/serial stays available alongside HID.
+# 8 touch buttons send shortcuts to the PC. Exiting just returns (the HID stays
+# registered, idle, alongside the serial) — no reboot. REPL/serial stays up.
 from time import sleep_ms, ticks_ms, ticks_diff
 import waveshare_lcd as wl
 import gfx
@@ -146,14 +146,10 @@ def run(lcd, inp, bat=None):
         if t:
             px, py = t
             if px < 60 and py < GRID_Y:
-                # exit: reboot restores plain USB identity
-                lcd.fill_screen(BLACK)
-                text((PW - text_width("REBOOTING...", 2)) // 2, 76, "REBOOTING...", WHITE, 2)
-                lcd.swap()
-                sleep_ms(300)
-                import machine
-
-                machine.reset()
+                # exit WITHOUT rebooting: the HID interfaces just stay registered
+                # (idle) alongside the serial; re-entering reuses them. Rebooting
+                # here is what made "going back from the macro" restart the device.
+                return
             if py >= GRID_Y:
                 col = (px - GRID_X) // (BTN_W + BTN_GAP)
                 row = (py - GRID_Y) // (BTN_H + BTN_GAP)
