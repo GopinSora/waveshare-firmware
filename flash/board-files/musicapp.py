@@ -2,9 +2,9 @@
 # Plays MP3 (via the waveshare_mp3 / minimp3 C module) and 16-bit WAV
 # from the SD card root or /music.
 #
-# Track list:  tap a row to play, arrows to scroll, top-left X = menu.
-# Now playing: top-left X = back to list, top strip = volume - / +,
-#              bottom thirds = prev / pause / next.
+# Track list:  tap a row to play, arrows to scroll, top-left < = back.
+# Now playing: < back; a VOL- / bar / VOL+ row, and a PREV / PAUSE / NEXT row.
+# Touch is release-based (one finger press = one action) to avoid mis-taps.
 from time import sleep_ms, ticks_ms, ticks_diff
 import os
 from machine import I2S, Pin
@@ -35,6 +35,30 @@ VBAR_GAP = 10
 VIZ_X = (PW - VBARS * (VBAR_W + VBAR_GAP) + VBAR_GAP) // 2
 VIZ_Y = 52
 VIZ_H = 64
+
+
+class _Tap:
+    """Release-based single tap: one finger press = exactly ONE tap, immune to
+    the touch controller's multi-pulse IRQ bursts and to a held finger (those
+    were causing the volume to jump and the back/next/exit mis-taps). It only
+    fires again after the finger has been lifted (a quiet gap)."""
+
+    def __init__(self):
+        self.armed = False  # require a release first (swallows the entry touch)
+        self.seen = ticks_ms()
+
+    def get(self, inp):
+        now = ticks_ms()
+        tx, ty = inp.point
+        if tx or ty:
+            inp.reset()
+            self.seen = now
+            if self.armed:
+                self.armed = False
+                return touch_phys(tx, ty)
+        elif not self.armed and ticks_diff(now, self.seen) > 200:
+            self.armed = True
+        return None
 
 
 def find_tracks():
@@ -102,30 +126,24 @@ def _track_list_screen(lcd, inp, tracks):
     page = 0
     pages = (len(tracks) + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE
     _draw_list(lcd, tracks, page)
-    last_tap = ticks_ms()
+    tap = _Tap()
     inp.reset()
     while True:
-        tx, ty = inp.point
-        if (tx or ty) and ticks_diff(ticks_ms(), last_tap) > 280:
-            last_tap = ticks_ms()
-            inp.reset()
-            px, py = touch_phys(tx, ty)
+        t = tap.get(inp)
+        if t:
+            px, py = t
             if px < 60 and py < 36:
                 return -1
             if py < 36 and px > PW - 130 and pages > 1:
-                if px < PW - 64:
-                    page = (page - 1) % pages
-                else:
-                    page = (page + 1) % pages
+                page = (page - 1) % pages if px < PW - 64 else (page + 1) % pages
                 _draw_list(lcd, tracks, page)
-                continue
-            if py >= LIST_Y:
+            elif py >= LIST_Y:
                 row = (py - LIST_Y) // ROW_H
                 idx = page * ROWS_PER_PAGE + row
                 if 0 <= row < ROWS_PER_PAGE and idx < len(tracks):
                     _draw_list(lcd, tracks, page, sel_flash=idx)
                     return idx
-        sleep_ms(40)
+        sleep_ms(20)
 
 
 # ---------- now playing: big, well-separated touch targets ----------
@@ -340,20 +358,18 @@ def _play(lcd, inp, codec, tracks, idx):
     played = 0
     paused = False
     result = "done"
-    last_tap = ticks_ms()
     last_viz = ticks_ms()
     last_gc = ticks_ms()
     last_sec = -1
+    tap = _Tap()
     inp.reset()
 
     try:
         while True:
             now = ticks_ms()
-            tx, ty = inp.point
-            if (tx or ty) and ticks_diff(now, last_tap) > 280:
-                last_tap = now
-                inp.reset()
-                z = _zone_np(*touch_phys(tx, ty))
+            t = tap.get(inp)
+            if t:
+                z = _zone_np(*t)
                 if z == "back":
                     result = "back"
                     break
@@ -369,11 +385,11 @@ def _play(lcd, inp, codec, tracks, idx):
                     _draw_transport(paused)
                     lcd.swap()
                 elif z == "vol-":
-                    codec.set_volume(codec.volume - 10)
+                    codec.set_volume(codec.volume - 5)
                     _draw_vol(codec.volume)
                     lcd.swap()
                 elif z == "vol+":
-                    codec.set_volume(codec.volume + 10)
+                    codec.set_volume(codec.volume + 5)
                     _draw_vol(codec.volume)
                     lcd.swap()
 
