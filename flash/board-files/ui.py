@@ -248,7 +248,7 @@ def submenu(lcd, inp, bat, title, accent, entries):
     gfx.init(lcd, orient.current())
     while True:
         items = [(e[0], e[1], e[2]) for e in entries]
-        sel = pick(lcd, inp, title, items, accent, orient_fn=orient.current)
+        sel = box_pick(lcd, inp, title, items, accent, orient_fn=orient.current)
         if sel == -1:
             return
         mod = entries[sel][3]

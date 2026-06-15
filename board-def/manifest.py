@@ -33,7 +33,7 @@ freeze(SRC, (
     "game.py",
     "tiltgame.py",
     "snake.py",
-    "runner.py",
+    "dino.py",
     "level.py",
     "clockapp.py",
     "beeper.py",

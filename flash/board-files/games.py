@@ -5,7 +5,7 @@ import ui
 GAMES = (
     ("BREAKOUT", "bounce and break bricks", ui.VIOLET, "game"),
     ("SNAKE", "eat and grow", ui.GREEN, "snake"),
-    ("RUNNER", "tap to jump, endless", ui.CYAN, "runner"),
+    ("DINO", "jump the cacti", ui.CYAN, "dino"),
     ("MAZE", "tilt the marble", ui.YELLOW, "tiltgame"),
 )
 
