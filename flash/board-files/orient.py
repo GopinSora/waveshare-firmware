@@ -50,7 +50,12 @@ def current():
         a = q.read_acc_xyz()
     except Exception:
         return _flip
-    val = a[config.get("rotaxis") & 1] / 9.807
+    # Auto-pick the in-plane axis that actually has gravity on it, instead of a
+    # hard-coded axis (the old default axis was just wrong for this board, so
+    # auto-rotate never fired). a[] is m/s^2 -> /9.807 = g. X=a[0], Y=a[1].
+    ax = a[0] / 9.807
+    ay = a[1] / 9.807
+    val = ax if abs(ax) >= abs(ay) else ay
     if config.get("rotinv"):
         val = -val
     want = None

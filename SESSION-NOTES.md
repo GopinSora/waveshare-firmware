@@ -87,7 +87,7 @@ Schematic: https://www.waveshare.net/w/upload/1/1e/RP2350-Touch-LCD-3.49.pdf
 8. **draw_rect double color-convert, touch wrong-bus, brightness no-op, PIO SM
    claim for I2S** — fixed in the C drivers earlier (see `RP2350-Touch-LCD-3.49/src`).
 9. **MP3 playback** — added `waveshare_mp3` C module (minimp3) to firmware;
-   needs PICO_STACK_SIZE=0x4000 (patched in WSL `ports/rp2/CMakeLists.txt`).
+   needs PICO_STACK_SIZE>=0x4000 (now 0x8000, patched in WSL `ports/rp2/CMakeLists.txt`).
 10. **Power button only worked at the launcher** — holding it while an app
     (e.g. Settings) was open did nothing; only `main`'s loop polled it. Added a
     global `machine.Timer` watchdog in `power.py` (`start_watchdog`, kicked off
@@ -106,6 +106,26 @@ Schematic: https://www.waveshare.net/w/upload/1/1e/RP2350-Touch-LCD-3.49.pdf
     Default `mic` gain lowered 8 -> 4.
 14. **Recorder** — added an on-screen keyboard (`ui.text_input`) so tapes can be
     RENAMEd (PLAY | RENAME | DELETE), tape list is box-style, landing redrawn.
+
+**Round 2 (2026-06-15, after the first on-hardware test):**
+15. **Auto-rotate never fired** — `orient.current` read a single hard-coded accel
+    axis (`rotaxis`, default 0) that was the wrong one. Now it auto-picks the
+    in-plane axis (X or Y) that actually has gravity, so it works without manual
+    Calibrate. (Accel C module returns m/s^2 — the `/9.807` was correct.)
+16. **Reboot after using the shade then tapping** — strongly suspected the global
+    power Timer callback overflowing the 0x4000 C stack when it fired on top of
+    deep code. Mitigations: bumped PICO_STACK_SIZE to 0x8000, and made `_watch`
+    fully try/except-guarded with NO continuous latch writes (only acts on a
+    confirmed long-press). ALSO: stale `.py` on the lfs would shadow the frozen
+    fixes and mix old/new code — so a CLEAN two-step flash (nuke + firmware) is
+    required; "don't re-nuke" from round 1 was wrong advice.
+17. **Charging not shown / 100% on USB** — `power.status` now treats vv>4.20 as
+    external power (was 4.23), and `ui._batt_icon` ANIMATES a charge sweep while
+    charging; `main.home` refreshes the bar ~5x/s while charging so it's smooth.
+18. **Time wrong / unsettable** — added Settings -> SET TIME (`_set_time`): a
+    5-field YEAR/MON/DAY/HOUR/MIN setter that writes the PCF85063A RTC.
+19. **Brightness "not saved"** — `config.set` writes `/config.txt` correctly; the
+    likely cause was old shadowing `.py` (see #16). Verify after a clean flash.
 
 ---
 
@@ -163,8 +183,10 @@ es8311, pcf85063a, beeper, player, fontdata, frames) and `usb/device/*` (HID).
   - `ports/rp2/boards/WAVESHARE_RP2350_TOUCH_LCD_349/` — custom RP2350B board def
     (48 GPIOs, 16MB flash, manifest.py for frozen apps). Source of truth in repo
     `board-def/` (copy into WSL after edits).
-  - `ports/rp2/CMakeLists.txt` — PICO_STACK_SIZE patched to 0x4000 (re-patch if
-    micropython updated).
+  - `ports/rp2/CMakeLists.txt` — PICO_STACK_SIZE patched to **0x8000** (was 0x4000
+    for MP3; bumped 2026-06-15 to give headroom so the always-on power-button
+    Timer callback can't overflow the C stack on top of deep code). Re-patch if
+    micropython updated.
 - `modules/` — waveshare C user modules (lcd, touch, qmi, sd, battery, mp3).
   Source in repo `RP2350-Touch-LCD-3.49/src/MicroPython/`.
 - `flash_nuke/` — flash_nuke build (source in repo `flash/flash_nuke_src/`).

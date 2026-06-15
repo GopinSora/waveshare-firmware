@@ -197,7 +197,8 @@ def home():
             if orient.motion():
                 last_active = now
 
-        if ticks_diff(now, last_status) > 1000:
+        # refresh the bar ~5x/s while charging (smooth charge animation), else 1/s
+        if ticks_diff(now, last_status) > (200 if last_charge else 1000):
             last_status = now
             pct, v, chg, low = power.status()
             ui.status_bar(lcd, pct, chg, time_str())

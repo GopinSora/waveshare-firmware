@@ -54,6 +54,79 @@ def _sd_info(lcd):
         ui.toast(lcd, "NO SD CARD", ui.RED, 1400)
 
 
+def _rtc():
+    from pcf85063a import PCF85063A
+
+    return PCF85063A()
+
+
+def _rtc_hhmm():
+    try:
+        _, _, _, _, hh, mi, _ = _rtc().datetime()
+        return "%02d:%02d" % (hh, mi)
+    except Exception:
+        return "--:--"
+
+
+def _set_time(lcd, inp):
+    try:
+        rtc = _rtc()
+        y, mo, d, _wd, hh, mi, _ss = rtc.datetime()
+    except Exception:
+        ui.toast(lcd, "RTC NOT AVAILABLE", ui.RED, 1500)
+        return
+    # sane fallbacks if the clock lost power / never set
+    if not 2020 <= y <= 2099:
+        y = 2026
+    if not 1 <= mo <= 12:
+        mo = 1
+    if not 1 <= d <= 31:
+        d = 1
+    if not 0 <= hh <= 23:
+        hh = 0
+    if not 0 <= mi <= 59:
+        mi = 0
+    fields = [y, mo, d, hh, mi]
+    labels = ("YEAR", "MON", "DAY", "HOUR", "MIN")
+    lo = (2020, 1, 1, 0, 0)
+    hi = (2099, 12, 31, 23, 59)
+    colw = PW // 5
+    inp.reset()
+
+    def draw():
+        prect(0, ui.HDR_H + 2, PW, PH - ui.HDR_H - 2, ui.BLACK)
+        for i in range(5):
+            cx = i * colw + colw // 2
+            text_c(cx, 40, labels[i], ui.GREY, 1)
+            text_c(cx, 56, "+", ui.WHITE, 3)
+            text_c(cx, 92, ("%04d" if i == 0 else "%02d") % fields[i], ui.CYAN, 3)
+            text_c(cx, 128, "-", ui.WHITE, 3)
+        ui.header("SET TIME", ui.GREEN, right="BACK = SAVE")
+        lcd.swap()
+
+    draw()
+    while True:
+        t = ui.get_tap(inp)
+        if t:
+            px, py = t
+            if ui.in_back(px, py):
+                try:
+                    rtc.set_datetime(fields[0], fields[1], fields[2], 0, fields[3], fields[4], 0)
+                    ui.toast(lcd, "TIME SAVED", ui.GREEN, 1100)
+                except Exception:
+                    ui.toast(lcd, "SAVE FAILED", ui.RED, 1300)
+                return
+            i = px // colw
+            if 0 <= i < 5 and (py < 88 or py > 100):
+                fields[i] += 1 if py < 88 else -1
+                if fields[i] < lo[i]:
+                    fields[i] = hi[i]
+                elif fields[i] > hi[i]:
+                    fields[i] = lo[i]
+                draw()
+        sleep_ms(20)
+
+
 def run(lcd, inp, bat=None):
     import orient
 
@@ -65,6 +138,7 @@ def run(lcd, inp, bat=None):
         items = [
             ("BRIGHTNESS", "screen backlight", ui.YELLOW, "%d%%" % config.get("bright")),
             ("ROTATION", "auto gyro / lock", ui.SKY, ROT_NAMES[rot]),
+            ("SET TIME", "clock and date", ui.GREEN, _rtc_hhmm()),
             ("MIC GAIN", "recorder input level", ui.ORANGE, str(config.get("mic"))),
             ("MUSIC VOL", "default volume", ui.GREEN, "%d%%" % config.get("vol")),
             ("CALIBRATE TILT", "fix auto-rotate", ui.CYAN, ""),
@@ -83,19 +157,21 @@ def run(lcd, inp, bat=None):
             config.set("rot", (rot + 1) % 3)
             gfx.set_flip(orient.current())
         elif sel == 2:
+            _set_time(lcd, inp)
+        elif sel == 3:
             v = ui.slider_row(lcd, inp, "MIC GAIN", config.get("mic"), 0, 10, 1, ui.ORANGE)
             config.set("mic", v)
-        elif sel == 3:
+        elif sel == 4:
             v = ui.slider_row(lcd, inp, "MUSIC VOLUME", config.get("vol"), 0, 100, 5, ui.GREEN)
             config.set("vol", v)
-        elif sel == 4:
-            _calibrate(lcd, inp)
         elif sel == 5:
+            _calibrate(lcd, inp)
+        elif sel == 6:
             config.set("chginv", 0 if config.get("chginv") else 1)
             ui.toast(lcd, "CHARGE POLARITY FLIPPED", ui.RED, 1200)
-        elif sel == 6:
-            _sd_info(lcd)
         elif sel == 7:
+            _sd_info(lcd)
+        elif sel == 8:
             _about(lcd, inp)
 
 

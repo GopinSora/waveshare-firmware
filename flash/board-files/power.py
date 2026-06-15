@@ -71,7 +71,9 @@ def status():
     chg = _stat.value() == 0  # open-drain STAT: low = charging
     if config.get("chginv"):
         chg = not chg
-    charging = chg or vv > 4.23  # >4.23 only possible while externally powered
+    # Treat a sustained high pack voltage as "on external power" too, so USB
+    # reliably shows as charging even if the BAT_STAT line reads ambiguously.
+    charging = chg or vv > 4.20
     pct = _pct_from_v(vv)
     low = pct < 15 and not charging
     return pct, vv, charging, low
@@ -87,19 +89,25 @@ def power_off():
 
 
 def _watch(_t):
-    # Runs from the Timer ISR every ~150 ms. No allocation: just read/set pins.
+    # Runs from the Timer every ~150 ms. Kept minimal and fully guarded so it can
+    # NEVER destabilise whatever app is running: it only writes a pin on a
+    # genuine long-press (no continuous latch toggling).
     global _hold_start
-    if _btn.value() == 0:                      # button held (active low)
-        if _hold_start is None:
-            _hold_start = ticks_ms()
-        elif ticks_diff(ticks_ms(), _hold_start) >= PWR_HOLD_MS:
-            _sys_en.value(0)                   # power off (no-op while on USB)
-    else:
-        _hold_start = None
-        # Whenever the button isn't held, keep the latch asserted. On battery a
-        # real power-off has already cut VSYS so this never runs; on USB it
-        # re-arms the latch after a hold attempt so a later unplug won't kill us.
-        _sys_en.value(1)
+    try:
+        if _btn.value() == 0:                  # button held (active low)
+            if _hold_start is None:
+                _hold_start = ticks_ms()
+            elif _hold_start != -1 and ticks_diff(ticks_ms(), _hold_start) >= PWR_HOLD_MS:
+                _hold_start = -1               # latch the attempt (don't repeat)
+                _sys_en.value(0)               # power off (no-op while on USB)
+        else:
+            if _hold_start == -1:
+                # held long enough but we're still alive -> USB powered. Re-arm
+                # the latch ONCE so a later unplug doesn't kill the board.
+                _sys_en.value(1)
+            _hold_start = None
+    except Exception:
+        pass
 
 
 def start_watchdog():

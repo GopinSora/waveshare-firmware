@@ -70,15 +70,18 @@ def box_x(i):
 
 def _batt_icon(px, py, pct, charging):
     col = GREEN if pct >= 40 else (YELLOW if pct >= 15 else RED)
-    if charging:
-        col = CYAN
     pframe(px, py, 26, 13, 1, GREY)
     prect(px + 26, py + 3, 2, 7, GREY)
-    fw = max(1, 22 * pct // 100)
-    prect(px + 2, py + 2, fw, 9, col)
     if charging:
-        prect(px + 11, py + 1, 3, 6, BLACK)
+        # animated charging sweep: the fill repeatedly rises (needs the status
+        # bar to be redrawn often while charging -> see main.home()).
+        ph = (ticks_ms() // 180) % 9        # 0..8
+        prect(px + 2, py + 2, 22, 9, BLACK)
+        prect(px + 2, py + 2, max(2, 22 * ph // 8), 9, CYAN)
+        prect(px + 11, py + 1, 3, 6, BLACK)  # lightning bolt notch
         prect(px + 12, py + 6, 3, 6, BLACK)
+    else:
+        prect(px + 2, py + 2, max(1, 22 * pct // 100), 9, col)
 
 
 def status_bar(lcd, pct, charging, tstr, title="SORA DESK"):
