@@ -14,6 +14,7 @@ import orient
 import power
 import splash
 import wallpaper
+import alarm
 
 lcd = LCD()
 inp = Touch()
@@ -21,6 +22,7 @@ bat = Battery()
 config.load()
 wl.set_backlight_level(config.get("bright"))
 gfx.init(lcd, orient.current())
+alarm.setup(lcd, inp)  # global alarm watcher (fires from any app via a Timer)
 
 # Games are grouped into one tile (its own sub-menu); everything else is a
 # direct tile and you page through 3 at a time.
@@ -73,29 +75,6 @@ def time_str():
 
     t = localtime()
     return "%02d:%02d" % (t[3], t[4])
-
-
-def _hhmm():
-    r = _get_rtc()
-    if r:
-        try:
-            _, _, _, _, hh, mi, _ = r.datetime()
-            return hh, mi
-        except Exception:
-            pass
-    from time import localtime
-
-    t = localtime()
-    return t[3], t[4]
-
-
-def _load_alarm():
-    try:
-        with open("/alarm.cfg") as f:
-            h, m, en = f.read().strip().split(",")
-            return [int(h), int(m), en == "1"]
-    except (OSError, ValueError):
-        return [7, 0, False]
 
 
 def _tile_x(i):
@@ -164,25 +143,7 @@ def launch(mod):
     gfx.set_flip(orient.current())
 
 
-def _check_alarm(alarm, fired_min):
-    if not alarm[2]:
-        return -1
-    hh, mi = _hhmm()
-    if hh == alarm[0] and mi == alarm[1] and fired_min != mi:
-        fired_min = mi
-        try:
-            import clockapp
-
-            clockapp._alarm_ring(lcd, inp, alarm)
-        except Exception as e:
-            sys.print_exception(e)
-        redraw()
-    elif mi != alarm[1]:
-        fired_min = -1
-    return fired_min
-
-
-def standby(alarm, fired_min):
+def standby():
     wl.set_backlight_level(12)
     inp.reset()
     last = None
@@ -198,25 +159,10 @@ def standby(alarm, fired_min):
             gfx.text_c(ui.PW // 2, 130, "%d%%%s" % (pct, "  CHARGING" if chg else ""),
                        ui.CYAN if chg else ui.GREY, 2)
             lcd.swap()
-        if alarm[2]:
-            hh, mi = _hhmm()
-            if hh == alarm[0] and mi == alarm[1] and fired_min != mi:
-                fired_min = mi
-                wl.set_backlight_level(config.get("bright"))
-                try:
-                    import clockapp
-
-                    clockapp._alarm_ring(lcd, inp, alarm)
-                except Exception:
-                    pass
-                return fired_min
-            elif mi != alarm[1]:
-                fired_min = -1
         if ui.get_tap(inp) is not None or orient.motion():
             break
         sleep_ms(120)
     wl.set_backlight_level(config.get("bright"))
-    return fired_min
 
 
 def confirm_power_off():
@@ -244,8 +190,6 @@ def home():
     last_warn = -999999
     last_charge = power.status()[2]
     pwr_since = None
-    alarm = _load_alarm()
-    fired_min = -1
     while True:
         now = ticks_ms()
 
@@ -284,7 +228,6 @@ def home():
                 last_warn = now
                 ui.low_battery_warn(lcd, pct)
                 redraw()
-            fired_min = _check_alarm(alarm, fired_min)
 
         t = ui.get_tap(inp)
         if t:
@@ -301,13 +244,12 @@ def home():
                     idx = _page * PER_PAGE + i
                     if idx < len(APPS):
                         launch(APPS[idx][3])
-                        alarm = _load_alarm()
                         ui.flush(inp)
                         redraw()
                         last_active = ticks_ms()
 
         if ticks_diff(now, last_active) > IDLE_MS:
-            fired_min = standby(alarm, fired_min)
+            standby()
             redraw()
             last_active = ticks_ms()
 

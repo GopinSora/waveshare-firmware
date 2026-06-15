@@ -23,6 +23,7 @@ freeze(SRC, (
     "splash.py",
     "wallpaper.py",
     "games.py",
+    "alarm.py",
     "settings.py",
     "recorder.py",
     "pcmon.py",

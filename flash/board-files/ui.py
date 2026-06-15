@@ -171,8 +171,9 @@ def pick(lcd, inp, title, items, accent=CYAN, orient_fn=None):
     rh = (PH - HDR_H - NAV_H) // rows
 
     def draw(pressed=-1):
-        prect(0, HDR_H + 2, PW, PH - HDR_H - NAV_H, BLACK)
-        start = page * rows
+        prect(0, HDR_H + 2, PW, PH - HDR_H - 2, BLACK)  # clear the WHOLE body incl.
+        start = page * rows                             # nav row (else the launcher
+        #                                                 bled through underneath)
         for r in range(rows):
             idx = start + r
             if idx >= len(items):

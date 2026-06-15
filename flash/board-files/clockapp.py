@@ -94,6 +94,12 @@ def _save_alarm(al):
             f.write("%d,%d,%d" % (al[0], al[1], 1 if al[2] else 0))
     except OSError:
         pass
+    try:
+        import alarm
+
+        alarm.reload()  # let the global alarm timer pick up the change
+    except Exception:
+        pass
 
 
 def draw_battery(pct):
@@ -306,22 +312,13 @@ def run(lcd, inp, bat):
         t = localtime()
         return t[3], t[4], t[5], t[2], t[1]
 
-    alarm = _load_alarm()
-    fired_min = -1
-    last_state = None
+    alarm = _load_alarm()  # for display + the alarm setup screen (the global
+    last_state = None      # alarm.py Timer does the actual ringing)
     last_tap = ticks_ms()
 
     while True:
         now = ticks_ms()
         hh, mi, ss, day, month = get_time()
-
-        # alarm trigger
-        if alarm[2] and hh == alarm[0] and mi == alarm[1] and fired_min != mi:
-            fired_min = mi
-            _alarm_ring(lcd, inp, alarm)
-            last_state = None
-        if mi != alarm[1]:
-            fired_min = -1
 
         tx, ty = inp.point
         if (tx or ty) and ticks_diff(now, last_tap) > 250:
