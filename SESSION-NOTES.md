@@ -127,6 +127,33 @@ Schematic: https://www.waveshare.net/w/upload/1/1e/RP2350-Touch-LCD-3.49.pdf
 19. **Brightness "not saved"** — `config.set` writes `/config.txt` correctly; the
     likely cause was old shadowing `.py` (see #16). Verify after a clean flash.
 
+**Round 3 (2026-06-15, debugged live over serial — THE big one):**
+20. **REAL root cause of "nothing persists": the internal filesystem was never
+    mounted.** Our custom `manifest.py` REPLACED the port's default manifest
+    instead of extending it, dropping the frozen `_boot.py` (mounts lfs2 via
+    `rp2.Flash()`) and `rp2.py`. So `import rp2` failed and EVERY write to `/`
+    returned `OSError(19) ENODEV` — `config.set`/alarm/level all silently failed.
+    FIX: add `include("$(PORT_DIR)/boards/manifest.py")` to manifest.py (top).
+    Verified live: `rp2` imports, `/` mounts, `/config.txt` write+readback works.
+21. **Build gotcha:** changing a board's `manifest.py` does NOT trigger a
+    re-freeze on an incremental `make` (cmake caches it; .mpy stayed stale-dated).
+    Must `rm -rf build-WAVESHARE_RP2350_TOUCH_LCD_349` then rebuild. After the
+    clean build firmware.elf text grew +14 KB and the UF2 went 852 KB -> 880 KB.
+22. **Flash gotcha (soft power latch):** doing the two-step nuke+firmware flash
+    via `mpremote bootloader` (software BOOTSEL) POWERED THE BOARD OFF mid-way —
+    BOOTSEL/flash_nuke don't hold SYS_EN, so the latch collapsed across the
+    reset cycle. Do SINGLE-cycle flashes; if it dies, user holds BOOT + replug
+    (physical BOOTSEL) and we copy ONE uf2. flash_nuke here also does NOT
+    re-enter BOOTSEL (it resets into the existing app) and did NOT actually clear
+    the lfs — the stale .py were still there once the FS finally mounted.
+23. **Stale .py on the lfs were shadowing the frozen fixes** (and were the likely
+    reboot cause). Once the FS mounted, `os.listdir('/')` showed old main.py,
+    ui.py, etc. Wiped with `flash/test/wipe_fs.py`; verified the frozen new code
+    runs (`ui.box_pick`/`ui.text_input` present, no `.py` left on `/`).
+24. **RTC** was unset (`lost_power`, year 2000). Set live to the PC clock; the
+    new Settings -> SET TIME keeps it adjustable. `flash/test/diag.py` dumps
+    FS/config/RTC/accel/charge state in one shot — handy for the next session.
+
 ---
 
 ## 4. The apps (`flash/board-files/`)
